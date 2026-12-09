@@ -25,6 +25,8 @@
 
 ## Download
 
+For the opt-in Rust launcher experiment, see the [portable Windows preview](docs/portable-preview.md).
+
 For the easiest Windows install, visit the **[GitHub Releases page](https://github.com/LAP-Tutorials/flect/releases/latest)** and download the latest `flect-windows.zip` file.
 
 Extract the zip, open the folder, and double-click `run.bat`. The Windows release includes Flect and the bundled `scrcpy`/`adb` tools. You still need [Node.js 18+](https://nodejs.org/) installed.

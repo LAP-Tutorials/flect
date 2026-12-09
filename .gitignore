@@ -14,3 +14,7 @@ _scrcpy_extract_tmp/
 scrcpy-update.zip
 scrcpy-win64/_flect_launch.bat
 .gemini/
+
+# Portable launcher build output
+/launcher/target/
+/dist/
