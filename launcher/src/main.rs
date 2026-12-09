@@ -273,7 +273,7 @@ async fn run(no_browser: bool) -> io::Result<()> {
         .await
         .map_err(|e| io::Error::new(e.kind(), format!("Could not open a local Flect port: {e}")))?;
     let port = listener.local_addr()?.port();
-    let dashboard_url = format!("http://localhost:{port}");
+    let dashboard_url = format!("http://127.0.0.1:{port}");
     if port != PORT {
         state.log(format!(
             "Port {PORT} was unavailable. Using local port {port} instead."

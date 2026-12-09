@@ -33,12 +33,13 @@ function Test-Dashboard
         $proc = Start-Process -FilePath (Join-Path $Folder 'flect-preview.exe') -ArgumentList @('--no-pause', '--no-browser') -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
         $ready = $false
         $port = $null
+        $lastProbe = 'The launcher did not print a dashboard URL.'
         for ($i = 0; $i -lt 20; $i++) {
             $proc.Refresh()
             if ($proc.HasExited) { break }
             if (-not $port) {
                 $message = Get-Content -LiteralPath $out -Raw -ErrorAction SilentlyContinue
-                if ($message -match 'Flect Preview is running at http://localhost:(\d+)') {
+                if ($message -match 'Flect Preview is running at http://127\.0\.0\.1:(\d+)') {
                     $port = [int]$Matches[1]
                 } else {
                     Start-Sleep -Seconds 1
@@ -46,19 +47,21 @@ function Test-Dashboard
                 }
             }
             try {
-                $response = Invoke-WebRequest -Uri "http://127.0.0.1:${port}/" -TimeoutSec 2
+                $response = Invoke-WebRequest -Uri "http://127.0.0.1:${port}/" -TimeoutSec 2 -NoProxy
                 if ($response.StatusCode -eq 200 -and $response.Content -match '<title>[^<]*Flect') {
                     $ready = $true
                     break
                 }
+                $lastProbe = "HTTP $($response.StatusCode) did not contain the Flect dashboard."
             } catch {
-                Start-Sleep -Seconds 1
+                $lastProbe = $_.Exception.Message
             }
+            Start-Sleep -Seconds 1
         }
-        if (-not $ready) { throw "The $Label launcher did not start the Flect dashboard." }
+        if (-not $ready) { throw "The $Label launcher did not start the Flect dashboard. Last probe: $lastProbe" }
         if ($OccupyDefaultPort -and $port -eq 3000) { throw 'Expected Flect to use a different port.' }
         if (-not $OccupyDefaultPort -and $port -ne 3000) { throw 'Expected Flect to prefer port 3000.' }
-        $status = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/status" -TimeoutSec 12
+        $status = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/status" -TimeoutSec 12 -NoProxy
         if (-not $status.scrcpyInstalled -or $null -eq $status.devices -or $null -eq $status.autoDiscovery) {
             throw "The $Label native dashboard did not expose the expected device status."
         }

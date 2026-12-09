@@ -50,7 +50,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Rust Windows target setup failed.' }
           cargo fmt --manifest-path launcher/Cargo.toml -- --check
           if ($LASTEXITCODE -ne 0) { throw 'Rust formatting check failed.' }
-          cargo test --manifest-path launcher/Cargo.toml --target $env:TARGET --locked
+          cargo test --manifest-path launcher/Cargo.toml --target $env:TARGET --release --locked
 
       - name: Build portable folder and MSI
         shell: pwsh
