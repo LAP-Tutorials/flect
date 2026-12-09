@@ -11,8 +11,6 @@ const REQUIRED_FILES: &[&str] = &[
     "public/index.html",
     "node_modules/express/package.json",
     "node_modules/qrcode/package.json",
-    "scrcpy-win64/adb.exe",
-    "scrcpy-win64/scrcpy.exe",
 ];
 
 fn install_dir(executable: &Path) -> io::Result<&Path> {
@@ -20,6 +18,16 @@ fn install_dir(executable: &Path) -> io::Result<&Path> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .ok_or_else(|| io::Error::other("Could not locate the Flect preview folder."))
+}
+
+fn data_dir(root: &Path, local_app_data: Option<PathBuf>) -> io::Result<PathBuf> {
+    if root.join("installed-preview.flag").is_file() {
+        return local_app_data
+            .filter(|path| path.is_absolute())
+            .map(|path| path.join("Flect").join("Preview"))
+            .ok_or_else(|| io::Error::other("Windows LOCALAPPDATA is unavailable."));
+    }
+    Ok(root.to_path_buf())
 }
 
 fn server_command(root: &Path) -> io::Result<Command> {
@@ -32,8 +40,26 @@ fn server_command(root: &Path) -> io::Result<Command> {
         }
     }
 
+    let runtime_name = if root.join("scrcpy-runtime").exists() {
+        "scrcpy-runtime"
+    } else {
+        "scrcpy-win64"
+    };
+    for binary in ["adb.exe", "scrcpy.exe"] {
+        if !root.join(runtime_name).join(binary).is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("Missing {runtime_name}/{binary}. Reinstall or extract the full preview."),
+            ));
+        }
+    }
+    let data = data_dir(root, env::var_os("LOCALAPPDATA").map(PathBuf::from))?;
+    std::fs::create_dir_all(&data)?;
     let mut command = Command::new(root.join("runtime/node.exe"));
-    command.arg(root.join("server.js")).current_dir(root);
+    command
+        .arg(root.join("server.js"))
+        .current_dir(root)
+        .env("FLECT_PREVIEW_DATA_DIR", data);
     Ok(command)
 }
 
@@ -108,9 +134,29 @@ mod tests {
     }
 
     #[test]
+    fn only_installed_preview_uses_local_app_data() {
+        let folder = TestFolder::new();
+        let local = TestFolder::new();
+        assert_eq!(
+            data_dir(&folder.0, Some(local.0.clone())).unwrap(),
+            folder.0
+        );
+        fs::write(folder.0.join("installed-preview.flag"), []).unwrap();
+        assert_eq!(
+            data_dir(&folder.0, Some(local.0.clone())).unwrap(),
+            local.0.join("Flect").join("Preview")
+        );
+        assert!(data_dir(&folder.0, None).is_err());
+    }
+
+    #[test]
     fn uses_bundled_runtime_and_a_working_directory_with_spaces() {
         let folder = TestFolder::new();
-        for file in REQUIRED_FILES {
+        for file in REQUIRED_FILES
+            .iter()
+            .copied()
+            .chain(["scrcpy-runtime/adb.exe", "scrcpy-runtime/scrcpy.exe"])
+        {
             let path = folder.0.join(file);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, []).unwrap();

@@ -1,23 +1,52 @@
-# Flect Rust launcher preview (Windows x64)
+# Flect Rust launcher previews for Windows
 
-This experiment bundles the existing Flect dashboard, its Node runtime, its npm dependencies, and scrcpy/ADB. The Rust launcher starts that bundle directly. There is no Node/npm setup on the test PC, and the regular `run.bat` and release ZIP remain unchanged. This is not a Rust port of the dashboard or mirroring engine.
+The same Flect dashboard ships in two forms for each architecture. Flect's
+launcher is written in Rust. The ZIP and installer both bundle Node and npm's
+locked production dependencies; end users don't install or run Node or npm.
 
-## Try the preview
+| PC | Portable download | Installer download |
+| --- | --- | --- |
+| Windows x64 (Intel or AMD) | `flect-portable-windows-x64` | `flect-installer-windows-x64` |
+| Windows 11 ARM64 | `flect-portable-windows-arm64` | `flect-installer-windows-arm64` |
 
-1. Open the pull request’s **Checks** tab, then the **Portable Windows preview** workflow run. Download the `flect-rust-preview-windows-x64` artifact.
-2. Extract the entire ZIP to a writable folder. Stop any other Flect dashboard first so port 3000 is free.
-3. Double-click `flect-preview.exe`. Keep its window open and use **http://localhost:3000** if the browser does not open.
-4. Try QR or manual pairing, screen mirroring, and starting and stopping a recording. Compare time to the first usable dashboard with `run.bat`, and note whether setup on a clean PC is easier.
+The launcher, Node, and scrcpy are native for the specified architecture. The
+upstream ARM64 scrcpy archive still runs its bundled Windows ADB through
+emulation. Test pairing and mirroring rather than assuming that ARM64 support
+changes their performance.
 
-The preview contains unsigned x64 executables. Windows 11 on ARM can run x64 apps through emulation; this is not a native ARM64 bundle. Real-device pairing and recording should still be verified on each PC. Open PowerShell in the extracted folder and run `.\flect-preview.exe --no-pause` to see startup errors if the window closes.
+## Try both versions
 
-## Build the test folder locally
+Download from **Checks → Windows preview packages → Artifacts** on the pull
+request. These are unsigned test artifacts, not a GitHub release.
 
-On Windows, use PowerShell 7, an official x64 Node.js 22 distribution with npm, and Rust with the x64 MSVC toolchain (including the Visual Studio C++ build tools). Run from the repo:
+- **Portable:** extract the entire ZIP to a writable folder and run
+  `flect-preview.exe` from there. Recordings and data stay with the folder.
+- **Installer:** extract the downloaded artifact, open the MSI, then launch
+  **Flect Preview** from Start. This installs for your current user. Recordings,
+  screenshots, and Flect's device cache are stored in `%LOCALAPPDATA%\Flect\Preview`
+  and are not removed on uninstall. Remove the app via Windows Installed apps.
+
+Close any running Flect first to free port 3000. Keep the console window open and
+use **http://localhost:3000** if the browser doesn't open. Try pairing, mirroring,
+and recording on each PC. If testing an install over a previous preview, close
+Flect before installing. Preview builds bundle a fixed scrcpy version; to change
+it, download a newer preview rather than updating it inside the app.
+
+The existing `run.bat` and manual release workflow remain unchanged.
+
+## Build locally
+
+Use PowerShell 7, Rust with the architecture's MSVC target and Visual Studio C++
+build tools, .NET SDK 8 for WiX, and the official Windows Node.js 22 distribution
+for your target architecture.
 
 ```powershell
+# Use arm64 and aarch64-pc-windows-msvc on a Windows ARM64 development PC.
+$arch = 'x64'
 rustup target add x86_64-pc-windows-msvc
-pwsh -File scripts/build-portable-windows.ps1
+pwsh -File scripts/build-portable-windows.ps1 -Architecture $arch
+pwsh -File scripts/build-preview-msi.ps1 -Architecture $arch -BundlePath "dist/flect-portable-windows-$arch" -OutputFile "dist/flect-installer-windows-$arch.msi"
 ```
 
-The result is `dist/flect-rust-preview-windows-x64/`. Use the executable inside that directory, not the raw Cargo output. To build again, move the previous preview folder aside first so recordings or screenshots aren't overwritten.
+The portable folder is in `dist`. Move an existing build aside before rebuilding
+so you don't lose any recordings stored in it.

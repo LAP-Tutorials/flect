@@ -1,4 +1,4 @@
-name: Portable Windows preview
+name: Windows preview packages
 
 on:
   pull_request:
@@ -6,73 +6,80 @@ on:
     paths:
       - '.github/workflows/portable-preview.yml'
       - 'launcher/**'
+      - 'installer/**'
+      - 'scripts/*preview*.ps1'
       - 'scripts/build-portable-windows.ps1'
       - 'docs/portable-preview.md'
       - 'server.js'
       - 'package*.json'
       - 'lib/**'
       - 'public/**'
-      - 'scrcpy-win64/**'
+      - 'test/**'
 
 permissions:
   contents: read
 
 jobs:
   preview:
-    runs-on: windows-latest
+    name: Preview (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          architecture: x64
+          architecture: ${{ matrix.arch }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
 
       - name: Check the Rust launcher
         shell: pwsh
         run: |
-          rustup target add x86_64-pc-windows-msvc
+          rustup target add $env:TARGET
           if ($LASTEXITCODE -ne 0) { throw 'Rust Windows target setup failed.' }
           cargo fmt --manifest-path launcher/Cargo.toml -- --check
           if ($LASTEXITCODE -ne 0) { throw 'Rust formatting check failed.' }
-          cargo test --manifest-path launcher/Cargo.toml --locked
+          cargo test --manifest-path launcher/Cargo.toml --target $env:TARGET --locked
 
-      - name: Build the portable preview
-        shell: pwsh
-        run: ./scripts/build-portable-windows.ps1
-
-      - name: Start the bundled dashboard
+      - name: Build portable folder and MSI
         shell: pwsh
         run: |
-          $dir = (Resolve-Path 'dist/flect-rust-preview-windows-x64').Path
-          $out = Join-Path $env:RUNNER_TEMP 'flect-preview.out'
-          $err = Join-Path $env:RUNNER_TEMP 'flect-preview.err'
-          $proc = Start-Process -FilePath (Join-Path $dir 'flect-preview.exe') -ArgumentList '--no-pause' -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 20; $i++) {
-              $proc.Refresh()
-              if ($proc.HasExited) { break }
-              try {
-                $response = Invoke-WebRequest -Uri 'http://localhost:3000/' -TimeoutSec 2
-                if ($response.StatusCode -eq 200 -and $response.Content -match '<title>[^<]*Flect') {
-                  $ready = $true
-                  break
-                }
-              } catch {
-                Start-Sleep -Seconds 1
-              }
-            }
-            if (-not $ready) { throw 'The bundled launcher did not start the Flect dashboard.' }
-          } finally {
-            $proc.Refresh()
-            if (-not $proc.HasExited) { taskkill.exe /T /F /PID $proc.Id | Out-Host }
-            Get-Content -ErrorAction SilentlyContinue $out, $err
-          }
+          ./scripts/build-portable-windows.ps1 -Architecture $env:ARCH
+          $bundle = Join-Path $PWD "dist/flect-portable-windows-$env:ARCH"
+          $out = Join-Path $PWD "dist/flect-installer-windows-$env:ARCH.msi"
+          ./scripts/build-preview-msi.ps1 -Architecture $env:ARCH -BundlePath $bundle -OutputFile $out
 
-      - name: Upload the preview (no release)
+      - name: Test portable launch, install, launch, and uninstall
+        shell: pwsh
+        run: |
+          ./scripts/smoke-preview-windows.ps1 -BundlePath "dist/flect-portable-windows-$env:ARCH" -InstallerPath "dist/flect-installer-windows-$env:ARCH.msi"
+
+      - name: Upload the portable ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: flect-rust-preview-windows-x64
-          path: dist/flect-rust-preview-windows-x64/
+          name: flect-portable-windows-${{ matrix.arch }}
+          path: dist/flect-portable-windows-${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload the MSI installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: flect-installer-windows-${{ matrix.arch }}
+          path: dist/flect-installer-windows-${{ matrix.arch }}.msi
           if-no-files-found: error
           retention-days: 14

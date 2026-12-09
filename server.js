@@ -1,5 +1,5 @@
 const express = require('express');
-const { spawn, exec } = require('child_process');
+const { spawn, exec, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
@@ -10,6 +10,10 @@ const { QR_PAIRING_TIMEOUT_MS, createQrPairingCredentials, findQrPairingEndpoint
 
 const app = express();
 const PORT = 3000;
+const dataRoot = process.env.FLECT_PREVIEW_DATA_DIR || __dirname;
+const previewRuntime = path.join(__dirname, 'scrcpy-runtime');
+const managedRuntime = fs.existsSync(previewRuntime);
+const launchWorkingDir = process.env.FLECT_PREVIEW_DATA_DIR ? dataRoot : null;
 
 app.use(express.json());
 // Serve the dashboard with caching disabled. This is a local control panel, so
@@ -31,7 +35,7 @@ let downloadProgress = { active: false, progress: 0, downloaded: 0, total: 0 };
 let eventClients = [];
 let logBuffer = [];
 let qrPairingSession = null;
-const deviceNameCachePath = path.join(__dirname, 'device-name-cache.json');
+const deviceNameCachePath = path.join(dataRoot, 'device-name-cache.json');
 let deviceNameCache = { byAdbId: {}, byHardwareId: {}, byHost: {} };
 const autoDiscoveryState = {
   lastScanAt: null,
@@ -119,7 +123,7 @@ function extractHostFromAdbId(adbId) {
 
 // Get the path to Scrcpy binaries
 function getPaths() {
-  const scrcpyDir = path.join(__dirname, 'scrcpy-win64');
+  const scrcpyDir = managedRuntime ? previewRuntime : path.join(__dirname, 'scrcpy-win64');
   const adbPath = path.join(scrcpyDir, 'adb.exe');
   const scrcpyPath = path.join(scrcpyDir, 'scrcpy.exe');
   return {
@@ -604,6 +608,9 @@ app.get('/api/status', async (req, res) => {
 
 // DOWNLOAD & EXTRACT SCRCPY
 app.post('/api/download', (req, res) => {
+  if (managedRuntime) {
+    return res.status(409).json({ error: 'This preview bundles a matching scrcpy runtime. Download a fresh preview for your Windows architecture instead.' });
+  }
   const paths = getPaths();
   if (paths.exists) {
     return res.status(400).json({ error: 'Scrcpy is already downloaded and installed.' });
@@ -970,7 +977,7 @@ app.post('/api/start-scrcpy', async (req, res) => {
   let recordingFile = null;
   if (settings.record) {
     // Save recording in a local recordings directory
-    const recDir = path.join(__dirname, 'recordings');
+    const recDir = path.join(dataRoot, 'recordings');
     if (!fs.existsSync(recDir)) {
       fs.mkdirSync(recDir);
     }
@@ -995,27 +1002,32 @@ app.post('/api/start-scrcpy', async (req, res) => {
   // startup log and verify that scrcpy actually remains alive before reporting
   // success; an Explorer access error previously looked like a successful
   // launch and was only corrected by the process poll several seconds later.
-  const launchLogPath = path.join(paths.dir, '_flect_scrcpy.log');
+  const launchLogPath = path.join(launchWorkingDir || paths.dir, '_flect_scrcpy.log');
   try {
     if (fs.existsSync(launchLogPath)) fs.unlinkSync(launchLogPath);
   } catch (error) {
     logMessage(`Could not clear previous scrcpy startup log: ${error.message}`);
   }
 
+  // Escape percent signs in Windows paths so a username or folder name
+  // containing percent signs is not expanded as a batch environment variable.
+  const quoteBatchPath = (filePath) => `"${filePath.replace(/%/g, '%%')}"`;
+  const launchArgs = args.map((value) => value === recordingFile ? quoteBatchPath(value) : value);
   const batContent = [
     '@echo off',
-    `cd /d "${paths.dir}"`,
-    `scrcpy.exe ${args.join(' ')} > "${launchLogPath}" 2>&1`,
+    'setlocal DisableDelayedExpansion',
+    `cd /d ${quoteBatchPath(paths.dir)}`,
+    `${quoteBatchPath(paths.scrcpy)} ${launchArgs.join(' ')} > ${quoteBatchPath(launchLogPath)} 2>&1`,
     ''
   ].join('\r\n');
 
-  const batPath = path.join(paths.dir, '_flect_launch.bat');
+  const batPath = path.join(launchWorkingDir || paths.dir, '_flect_launch.bat');
   fs.writeFileSync(batPath, batContent);
 
   // Launch via explorer.exe to force execution in the interactive user desktop.
   let explorerError = '';
   await new Promise((resolve) => {
-    exec(`explorer.exe "${batPath}"`, { cwd: paths.dir }, (err, stdout, stderr) => {
+    execFile('explorer.exe', [batPath], { cwd: paths.dir }, (err, stdout, stderr) => {
       if (err) {
         explorerError = String(stderr || err.message || '').trim();
       } else {
@@ -1111,7 +1123,7 @@ app.post('/api/stop-scrcpy', async (req, res) => {
     // Confirm the finalized recording exists and has real content.
     try {
       const stats = fs.existsSync(recordingFile) ? fs.statSync(recordingFile) : null;
-      const relativePath = path.relative(__dirname, recordingFile);
+      const relativePath = path.relative(dataRoot, recordingFile);
       if (stats && stats.size > 0) {
         logMessage(`Recording finalized: ${relativePath} (${(stats.size / 1024 / 1024).toFixed(1)} MB).`);
         return res.json({ success: true, message: `Recording saved and finalized: ${relativePath}` });
@@ -1163,7 +1175,7 @@ app.get('/api/preview', (req, res) => {
 
     // Auto-save every capture to the screenshots/ folder.
     try {
-      const shotsDir = path.join(__dirname, 'screenshots');
+      const shotsDir = path.join(dataRoot, 'screenshots');
       if (!fs.existsSync(shotsDir)) { fs.mkdirSync(shotsDir); }
       const safeSerial = serial.replace(/[^a-zA-Z0-9]+/g, '-');
       const filename = `screenshot_${safeSerial}_${Date.now()}.png`;
