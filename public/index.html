@@ -53,6 +53,10 @@
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
           Restart ADB
         </button>
+        <button type="button" id="btnTurnOff" class="btn btn-danger btn-sm" hidden title="Stop Flect and its background processes">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+          Turn off
+        </button>
         <button id="btnRefreshStatus" class="btn btn-outline btn-sm" title="Refresh connection statuses">
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>
           Refresh
@@ -65,6 +69,10 @@
       <p id="flectUpdateDetails" hidden></p>
       <button type="button" id="flectInstallUpdate" class="btn btn-primary btn-sm" aria-describedby="flectUpdateDetails" hidden>Download and install</button>
       <a id="flectReleaseLink" class="btn btn-outline btn-sm" href="https://github.com/LAP-Tutorials/flect/releases" target="_blank" rel="noopener noreferrer" hidden>Open GitHub Releases</a>
+    </section>
+
+    <section class="flect-update-panel" id="flectTurnOffPanel" hidden>
+      <p role="status" aria-live="polite" id="flectTurnOffStatus" tabindex="-1"></p>
     </section>
 
     <!-- Main Dashboard Grid -->

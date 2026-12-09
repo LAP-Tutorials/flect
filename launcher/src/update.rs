@@ -286,6 +286,9 @@ pub async fn install(State(s): State<AppState>, headers: HeaderMap) -> Response 
         return fail(StatusCode::CONFLICT, "An update is already being prepared.");
     };
     let ordering = std::sync::atomic::Ordering::SeqCst;
+    if s.is_closing() {
+        return fail(StatusCode::CONFLICT, "Flect is turning off.");
+    }
     if QUEUED.load(ordering) {
         return fail(StatusCode::CONFLICT, "An update is already closing Flect.");
     }

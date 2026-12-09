@@ -9,6 +9,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    io,
     net::SocketAddr,
     path::PathBuf,
     process::Stdio,
@@ -179,6 +180,9 @@ async fn start(State(s): State<AppState>, Json(settings): Json<Settings>) -> Res
         }
     }
     let mut slot = s.mirror.session.lock().await;
+    if s.is_closing() {
+        return failure(StatusCode::CONFLICT, "Flect is turning off.");
+    }
     if crate::update::in_progress() {
         return failure(StatusCode::CONFLICT, "Wait for the Flect update to finish.");
     }
@@ -248,10 +252,15 @@ async fn start(State(s): State<AppState>, Json(settings): Json<Settings>) -> Res
     command
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(err_log));
-    let mut child = match command.spawn() {
+    let adb = match s.adb_session().await {
+        Ok(adb) => adb,
+        Err(e) => return failure(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
+    };
+    let mut child = match adb.spawn(&mut command) {
         Ok(child) => child,
         Err(e) => return failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
+    drop(adb);
     tokio::time::sleep(Duration::from_millis(350)).await;
     match child.try_wait() {
         Ok(Some(code)) => {
@@ -310,6 +319,10 @@ fn close_owned_windows(_: u32) -> bool {
 }
 
 async fn stop(State(s): State<AppState>) -> Response {
+    stop_owned(&s).await
+}
+
+pub async fn stop_owned(s: &AppState) -> Response {
     let mut slot = s.mirror.session.lock().await;
     let Some(session) = slot.as_mut() else {
         return success("No mirroring session is running.");
@@ -350,7 +363,7 @@ async fn stop(State(s): State<AppState>) -> Response {
         Err(e) => return failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let saved = session.recording.take();
-    ended(&s, session, code.code());
+    ended(s, session, code.code());
     *slot = None;
     if let Some(path) = saved {
         if tokio::fs::metadata(&path).await.is_ok_and(|m| m.len() > 0) {
@@ -365,6 +378,22 @@ async fn stop(State(s): State<AppState>) -> Response {
         );
     }
     success("Mirroring stopped successfully.")
+}
+
+pub async fn restart_adb(s: &AppState) -> io::Result<()> {
+    let mut slot = s.mirror.session.lock().await;
+    if s.is_closing() {
+        return Err(io::Error::other("Flect is turning off."));
+    }
+    if let Some(session) = slot.as_mut() {
+        if let Some(status) = session.child.try_wait()? {
+            ended(s, session, status.code());
+            *slot = None;
+        } else {
+            return Err(io::Error::other("Stop mirroring before restarting ADB."));
+        }
+    }
+    s.adb_owner.restart(&s.adb, &s.data).await
 }
 
 #[derive(Deserialize)]

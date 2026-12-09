@@ -1,11 +1,12 @@
 mod apply_update;
 mod devices;
 mod mirror;
+mod owned;
 mod update;
 
 use axum::{
     extract::{DefaultBodyLimit, Request, State},
-    http::{header, Method, StatusCode},
+    http::{header, HeaderMap, Method, StatusCode},
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
@@ -22,10 +23,18 @@ use std::{
     io::{IsTerminal, Write},
     path::{Path, PathBuf},
     process::{self, Output, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::{net::TcpListener, process::Command, sync::broadcast, time::timeout};
+use tokio::{
+    net::TcpListener,
+    process::Command,
+    sync::{broadcast, watch},
+    time::timeout,
+};
 use tower_http::services::ServeDir;
 
 const PORT: u16 = 3000;
@@ -42,6 +51,9 @@ pub struct AppState {
     pub root: PathBuf,
     pub shutdown: Arc<tokio::sync::Notify>,
     pub adb: PathBuf,
+    adb_owner: Arc<owned::Adb>,
+    closing: Arc<AtomicBool>,
+    draining: watch::Sender<bool>,
     pub scrcpy: PathBuf,
     pub data: PathBuf,
     pub devices: Arc<devices::Devices>,
@@ -62,6 +74,9 @@ impl AppState {
             root: root.to_path_buf(),
             shutdown: Arc::new(tokio::sync::Notify::new()),
             adb: runtime.join("adb.exe"),
+            adb_owner: Arc::new(owned::Adb::default()),
+            closing: Arc::new(AtomicBool::new(false)),
+            draining: watch::channel(false).0,
             scrcpy: runtime.join("scrcpy.exe"),
             data,
             devices: Arc::new(devices::Devices::default()),
@@ -101,17 +116,35 @@ impl AppState {
         self.emit("log", json!({ "message": entry }));
     }
 
+    pub fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::SeqCst)
+    }
+
+    pub async fn adb_session(
+        &self,
+    ) -> io::Result<tokio::sync::RwLockReadGuard<'_, owned::Instance>> {
+        if self.is_closing() {
+            return Err(io::Error::other("Flect is turning off."));
+        }
+        self.adb_owner.ready(&self.adb, &self.data).await
+    }
+
     pub async fn adb_output(&self, args: &[&str]) -> io::Result<Output> {
+        let adb = self.adb_session().await?;
         let mut cmd = Command::new(&self.adb);
         cmd.args(args)
             .current_dir(&self.data)
             .stdin(Stdio::null())
-            .kill_on_drop(true);
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(windows)]
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW for the ADB client.
-        timeout(Duration::from_secs(8), cmd.output())
-            .await
-            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ADB did not respond in time"))?
+        timeout(
+            Duration::from_secs(8),
+            adb.spawn(&mut cmd)?.wait_with_output(),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ADB did not respond in time"))?
     }
 }
 
@@ -195,6 +228,7 @@ async fn guard(State(port): State<u16>, request: Request, next: Next) -> Respons
 
 async fn status(State(state): State<AppState>) -> Json<Value> {
     let mut result = json!({
+        "canTurnOff": true,
         "scrcpyInstalled": state.scrcpy.is_file() && state.adb.is_file(),
         "downloadState": { "active": false, "progress": 0, "downloaded": 0, "total": 0 }
     });
@@ -213,6 +247,7 @@ async fn events(
     State(state): State<AppState>,
 ) -> Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>> {
     let mut events = state.events.subscribe();
+    let mut draining = state.draining.subscribe();
     let history: Vec<String> = state
         .lines
         .lock()
@@ -222,15 +257,78 @@ async fn events(
         yield Ok::<Event, Infallible>(
             Event::default().event("log-history").data(json!({ "logs": history }).to_string())
         );
-        loop {
-            match events.recv().await {
-                Ok(e) => yield Ok(Event::default().event(e.kind).data(e.payload.to_string())),
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => break,
+        while !*draining.borrow_and_update() {
+            tokio::select! {
+                biased;
+                _ = draining.changed() => break,
+                event = events.recv() => match event {
+                    Ok(e) => yield Ok(Event::default().event(e.kind).data(e.payload.to_string())),
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                },
             }
         }
     };
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+fn shutdown_error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({"success": false, "error": message}))).into_response()
+}
+
+async fn prepare_shutdown(state: &AppState) -> Result<(), Response> {
+    if state.closing.swap(true, Ordering::SeqCst) {
+        return Err(shutdown_error(
+            StatusCode::CONFLICT,
+            "Flect is already turning off.",
+        ));
+    }
+    if update::in_progress() {
+        state.closing.store(false, Ordering::SeqCst);
+        return Err(shutdown_error(
+            StatusCode::CONFLICT,
+            "Wait for the Flect update to finish.",
+        ));
+    }
+    let stopped = mirror::stop_owned(state).await;
+    if !stopped.status().is_success() {
+        state.closing.store(false, Ordering::SeqCst);
+        return Err(stopped);
+    }
+    if let Err(err) = state.adb_owner.close().await {
+        state.log(format!(
+            "Error while waiting for Flect's ADB server to exit: {err}"
+        ));
+    }
+    state.log("Flect has stopped its background processes.");
+    Ok(())
+}
+
+async fn turn_off(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if headers
+        .get("x-flect-shutdown")
+        .and_then(|v| v.to_str().ok())
+        != Some("turn-off")
+    {
+        return shutdown_error(StatusCode::FORBIDDEN, "Turn off Flect from its dashboard.");
+    }
+    // Finish cleanup even if the browser closes this tab during shutdown.
+    match tokio::spawn(async move {
+        if let Err(response) = prepare_shutdown(&state).await {
+            return response;
+        }
+        state.shutdown.notify_one();
+        Json(json!({"success": true, "message": "Flect is off. You can close this tab."}))
+            .into_response()
+    })
+    .await
+    {
+        Ok(response) => response,
+        Err(_) => shutdown_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Flect could not turn off.",
+        ),
+    }
 }
 
 async fn download_managed() -> impl IntoResponse {
@@ -283,6 +381,7 @@ async fn run(no_browser: bool) -> io::Result<()> {
     let routes = Router::new()
         .route("/api/status", get(status))
         .route("/api/events", get(events))
+        .route("/api/shutdown", post(turn_off))
         .route("/api/download", post(download_managed))
         .route("/api/update/check", get(update::check))
         .route("/api/update/install", post(update::install))
@@ -303,13 +402,28 @@ async fn run(no_browser: bool) -> io::Result<()> {
             state.log(format!("Open {dashboard_url} in your browser ({err})."));
         }
     }
-    // End the listener and all SSE connections promptly on Ctrl+C. An SSE
-    // connection may otherwise keep a graceful HTTP shutdown open forever.
-    tokio::select! {
-        result = axum::serve(listener, routes) => result,
-        signal = tokio::signal::ctrl_c() => signal,
-        _ = state.shutdown.notified() => Ok(()),
-    }
+    // Drain the shutdown response but close SSE connections so idle tabs
+    // cannot keep the launcher alive. The updater also uses this path.
+    axum::serve(listener, routes)
+        .with_graceful_shutdown(async move {
+            loop {
+                tokio::select! {
+                    _ = state.shutdown.notified() => break,
+                    result = tokio::signal::ctrl_c() => {
+                        if result.is_err() || prepare_shutdown(&state).await.is_ok() {
+                            break;
+                        }
+                        state.log("Flect is still running. Close the mirroring window to save any recording, then use Turn off.");
+                    }
+                }
+            }
+            state.closing.store(true, Ordering::SeqCst);
+            if let Err(err) = state.adb_owner.close().await {
+                state.log(format!("Error while closing Flect's ADB server: {err}"));
+            }
+            state.draining.send_replace(true);
+        })
+        .await
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]

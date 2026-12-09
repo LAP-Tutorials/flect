@@ -66,6 +66,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // DOM Elements - Actions & Logs
   const btnKillServer = document.getElementById('btnKillServer');
+  const btnTurnOff = document.getElementById('btnTurnOff');
+  const turnOffPanel = document.getElementById('flectTurnOffPanel');
+  const turnOffStatus = document.getElementById('flectTurnOffStatus');
   const btnRefreshStatus = document.getElementById('btnRefreshStatus');
   const btnClearLogs = document.getElementById('btnClearLogs');
   const terminalLogs = document.getElementById('terminalLogs');
@@ -90,6 +93,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let previewObjectUrl = null;
   let qrPairingSessionId = null;
   let qrPairingPollTimer = null;
+  let stream = null;
+  let turningOff = false;
 
   // 0. TOAST NOTIFICATION SYSTEM
   const toastContainer = document.getElementById('toastContainer');
@@ -192,9 +197,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 4. FETCH STATUS & REFRESH UI
   async function refreshStatus() {
+    if (turningOff) return;
     try {
       const res = await fetch('/api/status');
+      if (!res.ok || turningOff) return;
       const status = await res.json();
+      if (turningOff) return;
+      if (btnTurnOff && status.canTurnOff) btnTurnOff.hidden = false;
 
       appState.scrcpyInstalled = status.scrcpyInstalled;
       appState.mirroringActive = status.mirroringActive;
@@ -548,7 +557,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 5. EVENT STREAM (SSE) CONNECTION
   function connectEventStream() {
+    if (turningOff) return;
     const eventSource = new EventSource('/api/events');
+    stream = eventSource;
 
     eventSource.addEventListener('log-history', (e) => {
       const data = JSON.parse(e.data);
@@ -604,7 +615,7 @@ document.addEventListener('DOMContentLoaded', () => {
       console.error('SSE Error:', err);
       eventSource.close();
       // Reconnect after 3 seconds
-      setTimeout(connectEventStream, 3000);
+      if (!turningOff) setTimeout(connectEventStream, 3000);
     };
   }
 
@@ -773,6 +784,47 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {
       addTerminalLog(`Error restarting ADB: ${e.message}`, 'error');
       showToast(e.message, 'error', { title: 'ADB Error' });
+    }
+  });
+
+  btnTurnOff?.addEventListener('click', async () => {
+    if (turningOff) return;
+    if (appState.mirroringActive && !window.confirm(
+      appState.recordingActive
+        ? 'Stop mirroring, save the current recording, and turn off Flect?'
+        : 'Stop mirroring and turn off Flect?'
+    )) return;
+    turningOff = true;
+    btnTurnOff.disabled = true;
+    turnOffPanel.hidden = false;
+    turnOffStatus.textContent = 'Turning off Flect…';
+    try {
+      const response = await fetch('/api/shutdown', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'X-Flect-Shutdown': 'turn-off' }
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || 'Flect could not turn off.');
+      }
+      stream?.close();
+      clearInterval(refreshTimer);
+      clearTimeout(liveApplyTimer);
+      clearTimeout(qrPairingPollTimer);
+      document.querySelector('.dashboard-grid').hidden = true;
+      document.querySelector('.dashboard-grid').inert = true;
+      document.querySelector('.top-actions').inert = true;
+      document.getElementById('flectUpdatePanel').hidden = true;
+      turnOffStatus.textContent = 'Flect is off. You can close this tab. Relaunch Flect to use it again.';
+      turnOffStatus.focus();
+    } catch (error) {
+      turningOff = false;
+      btnTurnOff.disabled = false;
+      turnOffStatus.textContent = error instanceof TypeError
+        ? 'Flect did not confirm shutdown. Check its launcher window.'
+        : error.message;
+      if (!stream || stream.readyState === EventSource.CLOSED) connectEventStream();
     }
   });
 
@@ -1213,7 +1265,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Periodically reconcile UI with real backend state. This catches cases where
   // a scrcpy session ends without an explicit event (window closed, crash) so a
   // phantom "mirroring"/"recording" indicator cannot linger on the dashboard.
-  setInterval(refreshStatus, 5000);
+  const refreshTimer = setInterval(refreshStatus, 5000);
 });
 
 document.addEventListener('DOMContentLoaded', () => {

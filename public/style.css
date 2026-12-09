@@ -896,6 +896,8 @@ input:checked + .slider:before { transform: translateX(18px); background-color: 
 }
 .flect-update-panel p { margin: 0; }
 #flectUpdateDetails { flex-basis: 100%; }
+.dashboard-grid[hidden],
+#btnTurnOff[hidden],
 .flect-update-panel[hidden],
 .flect-update-panel [hidden] { display: none; }
 #flectCheckUpdate:disabled,

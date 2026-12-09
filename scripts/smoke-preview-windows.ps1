@@ -25,7 +25,15 @@ function Test-Dashboard
     $err = Join-Path $env:RUNNER_TEMP "flect-$Label.err"
     $blocker = $null
     $proc = $null
+    $unrelated = $null
+    $originalAdbSocket = $env:ADB_SERVER_SOCKET
     try {
+        # An inherited ADB socket belongs to another app. Flect must neither
+        # reuse it nor close it; use an unrelated loopback listener as a fixture.
+        $unrelated = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $unrelated.Start()
+        $otherPort = $unrelated.LocalEndpoint.Port
+        $env:ADB_SERVER_SOCKET = "tcp:127.0.0.1:$otherPort"
         if ($OccupyDefaultPort) {
             $blocker = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 3000)
             $blocker.Start()
@@ -62,17 +70,43 @@ function Test-Dashboard
         if ($OccupyDefaultPort -and $port -eq 3000) { throw 'Expected Flect to use a different port.' }
         if (-not $OccupyDefaultPort -and $port -ne 3000) { throw 'Expected Flect to prefer port 3000.' }
         $status = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/status" -TimeoutSec 12 -NoProxy
-        if (-not $status.scrcpyInstalled -or $null -eq $status.devices -or $null -eq $status.autoDiscovery) {
+        if (-not $status.scrcpyInstalled -or -not $status.adbRunning -or -not $status.canTurnOff -or $null -eq $status.devices -or $null -eq $status.autoDiscovery) {
             throw "The $Label native dashboard did not expose the expected device status."
         }
         $proc.Refresh()
         Write-Host "$Label dashboard on port ${port}: $([Math]::Round($proc.WorkingSet64 / 1MB, 1)) MiB (runner sample, no phone)"
+        $adbMessage = Get-Content -LiteralPath $out -Raw
+        if ($adbMessage -notmatch 'Flect-owned ADB listening at 127\.0\.0\.1:(\d+)') {
+            throw "The $Label launcher did not start its own ADB server."
+        }
+        $adbPort = [int]$Matches[1]
+        if ($adbPort -eq $otherPort) { throw 'Flect reused the unrelated ADB socket.' }
+        $bad = Invoke-WebRequest -Uri "http://127.0.0.1:${port}/api/shutdown" -Method Post -TimeoutSec 3 -NoProxy -SkipHttpErrorCheck
+        if ($bad.StatusCode -ne 403 -or $proc.HasExited) { throw 'Flect accepted shutdown without a dashboard request.' }
+        $closed = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/shutdown" -Method Post -Headers @{ 'X-Flect-Shutdown' = 'turn-off' } -TimeoutSec 12 -NoProxy
+        if (-not $closed.success -or -not $proc.WaitForExit(12000) -or $proc.ExitCode -ne 0) {
+            throw "The $Label launcher did not turn off cleanly."
+        }
+        foreach ($closedPort in @($port, $adbPort)) {
+            $probe = [Net.Sockets.TcpClient]::new()
+            try {
+                try { $probe.Connect([Net.IPAddress]::Loopback, $closedPort) } catch [Net.Sockets.SocketException] {}
+                if ($probe.Connected) { throw "Flect left port $closedPort open." }
+            } finally {
+                $probe.Dispose()
+            }
+        }
+        $otherProbe = [Net.Sockets.TcpClient]::new()
+        try { $otherProbe.Connect([Net.IPAddress]::Loopback, $otherPort) } finally { $otherProbe.Dispose() }
+        Write-Host "$Label Turn off stopped the dashboard and Flect's own ADB, leaving the other listener running."
     } finally {
         if ($proc) {
             $proc.Refresh()
             if (-not $proc.HasExited) { taskkill.exe /T /F /PID $proc.Id | Out-Host }
         }
         if ($blocker) { $blocker.Stop() }
+        if ($unrelated) { $unrelated.Stop() }
+        $env:ADB_SERVER_SOCKET = $originalAdbSocket
         Get-Content -ErrorAction SilentlyContinue $out, $err
     }
 }

@@ -135,7 +135,10 @@ async fn simple(s: AppState, args: &[&str]) -> Response {
     }
 }
 async fn kill(State(s): State<AppState>) -> Response {
-    simple(s, &["kill-server"]).await
+    match crate::mirror::restart_adb(&s).await {
+        Ok(()) => ok("Flect's ADB server restarted.".to_owned()),
+        Err(e) => fail(StatusCode::CONFLICT, &e.to_string()),
+    }
 }
 async fn disconnect(State(s): State<AppState>) -> Response {
     simple(s, &["disconnect"]).await

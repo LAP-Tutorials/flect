@@ -28,7 +28,11 @@ request. These are unsigned test artifacts, not a GitHub release.
 
 Flect prefers port 3000, then chooses a free localhost port if it is busy. Keep
 the console window open and use the address printed there if the browser doesn't
-open. Close an older Flect instance before switching versions. Try pairing, mirroring,
+open. Use **Turn off** in the dashboard to stop Flect, end mirroring, and
+close its private ADB server. Other apps' ADB servers are not stopped. If scrcpy
+cannot finish an active recording automatically, close its window to save the
+recording and try **Turn off** again. The browser tab remains open with a status
+message. Close an older Flect instance before switching versions. Try pairing, mirroring,
 and recording on each PC. If testing an install over a previous preview, close
 Flect before installing. Preview builds bundle a fixed scrcpy version; to change
 it, download a newer matching package instead. The dashboard's **Check for updates**
