@@ -2,6 +2,8 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="Flect Preview" Manufacturer="L.A.P." Version="$(var.Version)"
            UpgradeCode="{37A80D39-8960-48F5-A46D-14260253DBB9}" Scope="perUser">
+    <Icon Id="FlectPreview.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="FlectPreview.ico" />
     <MediaTemplate EmbedCab="yes" />
     <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer Flect Preview is already installed." />
@@ -14,7 +16,7 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut" Guid="{5EF503FF-1C2E-42F1-AAD6-A2BA6CAC33CC}">
         <Shortcut Id="PreviewShortcut" Name="Flect Preview" Target="[INSTALLFOLDER]flect-preview.exe"
-                  WorkingDirectory="INSTALLFOLDER" />
+                  WorkingDirectory="INSTALLFOLDER" Icon="FlectPreview.ico" IconIndex="0" />
         <RegistryValue Root="HKCU" Key="Software\LAP\FlectPreview\Installer"
                        Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>

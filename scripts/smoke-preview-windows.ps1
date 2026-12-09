@@ -23,7 +23,7 @@ function Test-Dashboard
     param([string]$Folder, [string]$Label)
     $out = Join-Path $env:RUNNER_TEMP "flect-$Label.out"
     $err = Join-Path $env:RUNNER_TEMP "flect-$Label.err"
-    $proc = Start-Process -FilePath (Join-Path $Folder 'flect-preview.exe') -ArgumentList '--no-pause' -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+    $proc = Start-Process -FilePath (Join-Path $Folder 'flect-preview.exe') -ArgumentList @('--no-pause', '--no-browser') -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
     try {
         $ready = $false
         for ($i = 0; $i -lt 20; $i++) {
@@ -40,6 +40,12 @@ function Test-Dashboard
             }
         }
         if (-not $ready) { throw "The $Label launcher did not start the Flect dashboard." }
+        $status = Invoke-RestMethod -Uri 'http://localhost:3000/api/status' -TimeoutSec 12
+        if (-not $status.scrcpyInstalled -or $null -eq $status.devices -or $null -eq $status.autoDiscovery) {
+            throw "The $Label native dashboard did not expose the expected device status."
+        }
+        $proc.Refresh()
+        Write-Host "$Label native dashboard working set: $([Math]::Round($proc.WorkingSet64 / 1MB, 1)) MiB (runner sample, no phone)"
     } finally {
         $proc.Refresh()
         if (-not $proc.HasExited) { taskkill.exe /T /F /PID $proc.Id | Out-Host }

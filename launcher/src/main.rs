@@ -1,173 +1,345 @@
-use std::{
-    env,
-    io::{self, IsTerminal, Write},
-    path::{Path, PathBuf},
-    process::{self, Command, ExitStatus},
-};
+mod apply_update;
+mod devices;
+mod mirror;
+mod update;
 
-const REQUIRED_FILES: &[&str] = &[
-    "runtime/node.exe",
-    "server.js",
-    "public/index.html",
-    "node_modules/express/package.json",
-    "node_modules/qrcode/package.json",
-];
+use axum::{
+    extract::{DefaultBodyLimit, Request, State},
+    http::{header, Method, StatusCode},
+    middleware::{self, Next},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
+    routing::{get, post},
+    Json, Router,
+};
+use serde_json::{json, Value};
+use std::{
+    collections::VecDeque,
+    convert::Infallible,
+    env, io,
+    io::{IsTerminal, Write},
+    path::{Path, PathBuf},
+    process::{self, Output, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{net::TcpListener, process::Command, sync::broadcast, time::timeout};
+use tower_http::services::ServeDir;
+
+const PORT: u16 = 3000;
+const DASHBOARD_URL: &str = "http://localhost:3000";
+
+#[derive(Clone)]
+struct AppEvent {
+    kind: String,
+    payload: Value,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub root: PathBuf,
+    pub shutdown: Arc<tokio::sync::Notify>,
+    pub adb: PathBuf,
+    pub scrcpy: PathBuf,
+    pub data: PathBuf,
+    pub devices: Arc<devices::Devices>,
+    pub mirror: Arc<mirror::Mirror>,
+    events: broadcast::Sender<AppEvent>,
+    lines: Arc<Mutex<VecDeque<String>>>,
+}
+
+impl AppState {
+    fn new(root: &Path, data: PathBuf) -> Self {
+        let runtime = if root.join("scrcpy-runtime").is_dir() {
+            root.join("scrcpy-runtime")
+        } else {
+            root.join("scrcpy-win64")
+        };
+        let (events, _) = broadcast::channel(128);
+        Self {
+            root: root.to_path_buf(),
+            shutdown: Arc::new(tokio::sync::Notify::new()),
+            adb: runtime.join("adb.exe"),
+            scrcpy: runtime.join("scrcpy.exe"),
+            data,
+            devices: Arc::new(devices::Devices::default()),
+            mirror: Arc::new(mirror::Mirror::default()),
+            events,
+            lines: Arc::new(Mutex::new(VecDeque::with_capacity(256))),
+        }
+    }
+
+    pub fn emit(&self, event: &str, payload: Value) {
+        let _ = self.events.send(AppEvent {
+            kind: event.to_owned(),
+            payload,
+        });
+    }
+
+    pub fn log(&self, msg: impl AsRef<str>) {
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            % 86400;
+        let entry = format!(
+            "[{:02}:{:02}:{:02} UTC] {}",
+            secs / 3600,
+            secs / 60 % 60,
+            secs % 60,
+            msg.as_ref()
+        );
+        println!("{entry}");
+        if let Ok(mut lines) = self.lines.lock() {
+            if lines.len() >= 256 {
+                lines.pop_front();
+            }
+            lines.push_back(entry.clone());
+        }
+        self.emit("log", json!({ "message": entry }));
+    }
+
+    pub async fn adb_output(&self, args: &[&str]) -> io::Result<Output> {
+        let mut cmd = Command::new(&self.adb);
+        cmd.args(args)
+            .current_dir(&self.data)
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW for the ADB client.
+        timeout(Duration::from_secs(8), cmd.output())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ADB did not respond in time"))?
+    }
+}
 
 fn install_dir(executable: &Path) -> io::Result<&Path> {
     executable
         .parent()
-        .filter(|path| !path.as_os_str().is_empty())
+        .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| io::Error::other("Could not locate the Flect preview folder."))
 }
 
-fn data_dir(root: &Path, local_app_data: Option<PathBuf>) -> io::Result<PathBuf> {
+fn data_dir(root: &Path, local: Option<PathBuf>) -> io::Result<PathBuf> {
     if root.join("installed-preview.flag").is_file() {
-        return local_app_data
-            .filter(|path| path.is_absolute())
-            .map(|path| path.join("Flect").join("Preview"))
+        return local
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join("Flect").join("Preview"))
             .ok_or_else(|| io::Error::other("Windows LOCALAPPDATA is unavailable."));
     }
     Ok(root.to_path_buf())
 }
 
-fn server_command(root: &Path) -> io::Result<Command> {
-    for file in REQUIRED_FILES {
-        if !root.join(file).is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("Missing {file}. Extract the entire preview ZIP and try again."),
-            ));
+fn local_host(host: &str) -> bool {
+    matches!(host, "localhost:3000" | "127.0.0.1:3000")
+}
+
+async fn guard(request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if !local_host(host) {
+        return (StatusCode::FORBIDDEN, "Flect is available only on this PC.").into_response();
+    }
+    if request.method() != Method::GET && request.method() != Method::HEAD {
+        if let Some(origin) = headers.get(header::ORIGIN) {
+            if origin.to_str().ok() != Some(format!("http://{host}").as_str()) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    "Request from another site was refused.",
+                )
+                    .into_response();
+            }
         }
     }
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    // Don't let random websites embed the local device controls in a frame.
+    response.headers_mut().insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("DENY"),
+    );
+    response
+}
 
-    let runtime_name = if root.join("scrcpy-runtime").exists() {
-        "scrcpy-runtime"
-    } else {
-        "scrcpy-win64"
+async fn status(State(state): State<AppState>) -> Json<Value> {
+    let mut result = json!({
+        "scrcpyInstalled": state.scrcpy.is_file() && state.adb.is_file(),
+        "downloadState": { "active": false, "progress": 0, "downloaded": 0, "total": 0 }
+    });
+    let (dev, mir) = tokio::join!(devices::status(&state), mirror::status(&state));
+    if let Some(target) = result.as_object_mut() {
+        for data in [dev, mir] {
+            if let Value::Object(map) = data {
+                target.extend(map);
+            }
+        }
+    }
+    Json(result)
+}
+
+async fn events(
+    State(state): State<AppState>,
+) -> Sse<impl futures_core::Stream<Item = Result<Event, Infallible>>> {
+    let mut events = state.events.subscribe();
+    let history: Vec<String> = state
+        .lines
+        .lock()
+        .map(|lines| lines.iter().cloned().collect())
+        .unwrap_or_default();
+    let stream = async_stream::stream! {
+        yield Ok::<Event, Infallible>(
+            Event::default().event("log-history").data(json!({ "logs": history }).to_string())
+        );
+        loop {
+            match events.recv().await {
+                Ok(e) => yield Ok(Event::default().event(e.kind).data(e.payload.to_string())),
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
     };
-    for binary in ["adb.exe", "scrcpy.exe"] {
-        if !root.join(runtime_name).join(binary).is_file() {
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn download_managed() -> impl IntoResponse {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "success": false,
+            "error": "This build already includes scrcpy. Use Check for updates to get a newer Flect package."
+        })),
+    )
+}
+
+async fn run(no_browser: bool) -> io::Result<()> {
+    let exe = env::current_exe()?;
+    let root = install_dir(&exe)?;
+    for path in ["public/index.html", "public/favicon.ico"] {
+        if !root.join(path).is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("Missing {runtime_name}/{binary}. Reinstall or extract the full preview."),
+                format!("Missing {path}. Reinstall or extract the entire preview archive."),
             ));
         }
     }
     let data = data_dir(root, env::var_os("LOCALAPPDATA").map(PathBuf::from))?;
-    std::fs::create_dir_all(&data)?;
-    let mut command = Command::new(root.join("runtime/node.exe"));
-    command
-        .arg(root.join("server.js"))
-        .current_dir(root)
-        .env("FLECT_PREVIEW_DATA_DIR", data);
-    Ok(command)
-}
-
-fn launch(executable: PathBuf) -> io::Result<ExitStatus> {
-    let root = install_dir(&executable)?;
-    println!("Starting Flect at http://localhost:3000");
-    println!("Keep this window open while using the dashboard.");
-    server_command(root)?.status()
-}
-
-fn main() {
-    let no_pause = env::args_os().skip(1).any(|arg| arg == "--no-pause");
-    let code = match env::current_exe().and_then(launch) {
-        Ok(status) if status.success() => 0,
-        Ok(status) => {
-            eprintln!("Flect stopped ({status}). See the message above for details.");
-            status.code().unwrap_or(1)
+    tokio::fs::create_dir_all(&data).await?;
+    let state = AppState::new(root, data);
+    for file in [&state.adb, &state.scrcpy] {
+        if !file.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "Missing {}. Reinstall or extract the entire preview.",
+                    file.display()
+                ),
+            ));
         }
-        Err(error) => {
-            eprintln!("Could not start Flect: {error}");
-            1
-        }
-    };
-    if code != 0 && !no_pause && io::stdin().is_terminal() {
-        eprint!("Press Enter to close.");
-        let _ = io::stderr().flush();
-        let _ = io::stdin().read_line(&mut String::new());
     }
-    process::exit(code);
+
+    let routes = Router::new()
+        .route("/api/status", get(status))
+        .route("/api/events", get(events))
+        .route("/api/download", post(download_managed))
+        .route("/api/update/check", get(update::check))
+        .route("/api/update/install", post(update::install))
+        .merge(devices::routes())
+        .merge(mirror::routes())
+        .fallback_service(ServeDir::new(root.join("public")))
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(middleware::from_fn(guard))
+        .with_state(state.clone());
+
+    let listener =
+        TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, PORT))
+            .await
+            .map_err(|e| {
+                io::Error::new(
+            e.kind(),
+            format!("Could not open port {PORT}: {e}. Close any other Flect window and try again."),
+        )
+            })?;
+    state.log(format!("Flect Preview is running at {DASHBOARD_URL}"));
+    if !no_browser {
+        #[cfg(windows)]
+        if let Err(err) = std::process::Command::new("explorer.exe")
+            .arg(DASHBOARD_URL)
+            .spawn()
+        {
+            state.log(format!("Open {DASHBOARD_URL} in your browser ({err})."));
+        }
+    }
+    // End the listener and all SSE connections promptly on Ctrl+C. An SSE
+    // connection may otherwise keep a graceful HTTP shutdown open forever.
+    tokio::select! {
+        result = axum::serve(listener, routes) => result,
+        signal = tokio::signal::ctrl_c() => signal,
+        _ = state.shutdown.notified() => Ok(()),
+    }
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(code) = apply_update::run_helper(&args) {
+        process::exit(code);
+    }
+    let no_pause = args.iter().any(|arg| arg == "--no-pause");
+    let no_browser = args.iter().any(|arg| arg == "--no-browser");
+    if let Err(error) = run(no_browser).await {
+        eprintln!("Could not start Flect: {error}");
+        if !no_pause && io::stdin().is_terminal() {
+            eprint!("Press Enter to close.");
+            let _ = io::stderr().flush();
+            let _ = io::stdin().read_line(&mut String::new());
+        }
+        process::exit(1);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, time::SystemTime};
 
-    struct TestFolder(PathBuf);
-
-    impl TestFolder {
-        fn new() -> Self {
-            let id = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path = env::temp_dir().join(format!("flect preview {} {id}", process::id()));
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TestFolder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    #[test]
+    fn only_accepts_the_local_dashboard_host() {
+        assert!(local_host("localhost:3000"));
+        assert!(local_host("127.0.0.1:3000"));
+        assert!(!local_host("example.org:3000"));
+        assert!(!local_host("localhost.example.org:3000"));
     }
 
     #[test]
-    fn resolves_install_directory_from_the_executable() {
-        let folder = TestFolder::new();
-        assert_eq!(
-            install_dir(&folder.0.join("flect-preview.exe")).unwrap(),
-            folder.0
-        );
+    fn resolves_install_directory_from_executable_not_cwd() {
+        let temp = env::temp_dir().join("flect preview");
+        assert_eq!(install_dir(&temp.join("flect-preview.exe")).unwrap(), temp);
     }
 
     #[test]
-    fn missing_files_are_reported_before_spawning() {
-        let folder = TestFolder::new();
-        let error = server_command(&folder.0).unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        assert!(error.to_string().contains("runtime/node.exe"));
-    }
-
-    #[test]
-    fn only_installed_preview_uses_local_app_data() {
-        let folder = TestFolder::new();
-        let local = TestFolder::new();
+    fn installed_preview_uses_separate_data() {
+        let base = env::temp_dir().join(format!("flect-native-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&base).unwrap();
+        let local = base.join("local");
+        let mode = base.join("installed-preview.flag");
+        assert_eq!(data_dir(&base, Some(local.clone())).unwrap(), base);
+        std::fs::write(&mode, []).unwrap();
         assert_eq!(
-            data_dir(&folder.0, Some(local.0.clone())).unwrap(),
-            folder.0
+            data_dir(&base, Some(local.clone())).unwrap(),
+            local.join("Flect").join("Preview")
         );
-        fs::write(folder.0.join("installed-preview.flag"), []).unwrap();
-        assert_eq!(
-            data_dir(&folder.0, Some(local.0.clone())).unwrap(),
-            local.0.join("Flect").join("Preview")
-        );
-        assert!(data_dir(&folder.0, None).is_err());
-    }
-
-    #[test]
-    fn uses_bundled_runtime_and_a_working_directory_with_spaces() {
-        let folder = TestFolder::new();
-        for file in REQUIRED_FILES
-            .iter()
-            .copied()
-            .chain(["scrcpy-runtime/adb.exe", "scrcpy-runtime/scrcpy.exe"])
-        {
-            let path = folder.0.join(file);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, []).unwrap();
-        }
-
-        let command = server_command(&folder.0).unwrap();
-        assert_eq!(command.get_program(), folder.0.join("runtime/node.exe"));
-        assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            [folder.0.join("server.js").as_os_str()]
-        );
-        assert_eq!(command.get_current_dir(), Some(folder.0.as_path()));
+        assert!(data_dir(&base, None).is_err());
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

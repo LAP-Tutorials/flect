@@ -269,6 +269,11 @@ document.addEventListener('DOMContentLoaded', () => {
     element.querySelector('.value').innerText = valueText;
   }
 
+  function escapeHtml(value) {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value ?? '').replace(/[&<>"']/g, ch => entities[ch]);
+  }
+
   function renderDevicesList(devices) {
     devicesCount.innerText = `${devices.length} Active`;
 
@@ -299,12 +304,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const statusDetails = device.name ? `${device.status.toUpperCase()} • ${device.id}` : device.status.toUpperCase();
 
       listHtml += `
-        <div class="adb-device-item ${selectClass}" data-id="${device.id}">
+        <div class="adb-device-item ${selectClass}" data-id="${escapeHtml(device.id)}">
           <div class="device-left">
             <span class="device-icon">${device.id.includes('.') ? '📱' : '🔌'}</span>
             <div class="device-meta">
-              <span class="device-id">${displayName}</span>
-              <span class="device-status">${statusDetails}</span>
+              <span class="device-id">${escapeHtml(displayName)}</span>
+              <span class="device-status">${escapeHtml(statusDetails)}</span>
             </div>
           </div>
           <div class="device-right">
@@ -373,29 +378,29 @@ document.addEventListener('DOMContentLoaded', () => {
       const statusText = item.status === 'paired_connected'
         ? 'Ready (already paired)'
         : item.status === 'discovered_not_connected'
-          ? 'Found (auto-connecting)'
+          ? 'Found (select to connect)'
           : item.status === 'waiting_pairing_endpoint'
             ? 'Waiting for pairing endpoint'
             : 'Pairing required';
       const badge = item.status === 'paired_connected'
         ? '✅ Ready'
         : item.status === 'discovered_not_connected'
-          ? '🔄 Connecting'
+          ? '🔗 Connect'
           : item.status === 'waiting_pairing_endpoint'
             ? '⏳ Waiting'
             : '🔐 Pair';
 
       html += `
         <div class="recent-device-item discovery-item"
-             data-status="${item.status}"
-             data-name="${item.name || ''}"
-             data-connect-endpoint="${item.connectEndpoint || ''}"
-             data-pairing-endpoint="${item.pairingEndpoint || ''}"
-             data-host="${item.host || ''}">
+             data-status="${escapeHtml(item.status)}"
+             data-name="${escapeHtml(item.name)}"
+             data-connect-endpoint="${escapeHtml(item.connectEndpoint)}"
+             data-pairing-endpoint="${escapeHtml(item.pairingEndpoint)}"
+             data-host="${escapeHtml(item.host)}">
           <div class="recent-device-info">
-            <span class="recent-device-ip">${item.name}</span>
-            <span class="recent-device-date">${statusText} • ${endpoint}</span>
-            <span class="recent-device-date">${item.detail || ''}</span>
+            <span class="recent-device-ip">${escapeHtml(item.name)}</span>
+            <span class="recent-device-date">${statusText} • ${escapeHtml(endpoint)}</span>
+            <span class="recent-device-date">${escapeHtml(item.detail)}</span>
           </div>
           <div class="recent-device-actions">
             <span class="badge">${badge}</span>
@@ -812,7 +817,7 @@ document.addEventListener('DOMContentLoaded', () => {
       btnQrPair.disabled = false;
       btnQrPair.innerText = 'Generate Another QR Code';
       btnQrCancel.classList.add('hidden');
-      showToast('Phone paired successfully. Flect is discovering its connection port.', 'success', { title: 'Device Paired', duration: 6500 });
+      showToast('Phone paired. If it doesn’t appear in the device list, use Scan to connect.', 'success', { title: 'Device Paired', duration: 6500 });
       refreshStatus();
     } else if (['failed', 'expired', 'cancelled'].includes(session.status)) {
       stopQrPairingPoll();
@@ -1156,12 +1161,12 @@ document.addEventListener('DOMContentLoaded', () => {
       html += `
         <div class="recent-device-item">
           <div class="recent-device-info">
-            <span class="recent-device-ip">${title}</span>
-            <span class="recent-device-date">Last connected: ${dev.date} • ${endpoint}</span>
+            <span class="recent-device-ip">${escapeHtml(title)}</span>
+            <span class="recent-device-date">Last connected: ${escapeHtml(dev.date)} • ${escapeHtml(endpoint)}</span>
           </div>
           <div class="recent-device-actions">
-            <button class="btn btn-outline btn-sm btn-quick-connect" data-ip="${dev.ip}" data-port="${dev.port}">Connect</button>
-            <button class="btn-icon btn-delete-recent" data-ip="${dev.ip}" data-port="${dev.port}" title="Remove Profile">
+            <button class="btn btn-outline btn-sm btn-quick-connect" data-ip="${escapeHtml(dev.ip)}" data-port="${escapeHtml(dev.port)}">Connect</button>
+            <button class="btn-icon btn-delete-recent" data-ip="${escapeHtml(dev.ip)}" data-port="${escapeHtml(dev.port)}" title="Remove Profile">
               <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             </button>
           </div>
@@ -1209,4 +1214,91 @@ document.addEventListener('DOMContentLoaded', () => {
   // a scrcpy session ends without an explicit event (window closed, crash) so a
   // phantom "mirroring"/"recording" indicator cannot linger on the dashboard.
   setInterval(refreshStatus, 5000);
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  const button = document.getElementById('flectCheckUpdate');
+  const install = document.getElementById('flectInstallUpdate');
+  const details = document.getElementById('flectUpdateDetails');
+  const panel = document.getElementById('flectUpdatePanel');
+  const status = document.getElementById('flectUpdateStatus');
+  const link = document.getElementById('flectReleaseLink');
+  if (!button || !install || !details || !panel || !status || !link) return;
+
+  const releases = 'https://github.com/LAP-Tutorials/flect/releases';
+  let operation = 'idle';
+
+  function showRelease(value) {
+    link.href = releases;
+    try {
+      const url = new URL(value);
+      if (url.origin === 'https://github.com' && !url.username && !url.password &&
+          /^\/LAP-Tutorials\/flect\/releases\/tag\/[^/]+$/.test(url.pathname)) {
+        link.href = url.origin + url.pathname;
+      }
+    } catch { /* Keep the official releases index if the tag URL is unavailable. */ }
+    link.hidden = false;
+  }
+
+  button.addEventListener('click', async () => {
+    if (operation !== 'idle') return;
+    operation = 'checking';
+    button.disabled = true;
+    button.setAttribute('aria-expanded', 'true');
+    panel.hidden = false;
+    status.textContent = 'Checking for updates…';
+    link.hidden = true;
+    details.hidden = true;
+    install.hidden = true;
+
+    try {
+      const response = await fetch('/api/update/check', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw new Error('Update check unavailable');
+      if (result.status === 'available') {
+        status.textContent = 'Version ' + result.latestVersion + ' is available. You’re running ' + result.currentVersion + '.';
+        showRelease(result.releaseUrl);
+        if (result.installAvailable === true && ['portable', 'installer'].includes(result.packageKind)) {
+          details.textContent = 'Stop mirroring before updating. Flect will close and reopen.' +
+            (result.packageKind === 'portable' ? ' The new portable version goes next to this one. Your old files stay in place.' : '');
+          details.hidden = false;
+          install.hidden = false;
+        }
+      } else if (result.status === 'current') {
+        status.textContent = 'You’re up to date with the latest stable release. Installed: ' + result.currentVersion + '.';
+      } else {
+        throw new Error('Unexpected update response');
+      }
+    } catch {
+      status.textContent = 'Couldn’t check for updates. Try again or check GitHub Releases.';
+      showRelease();
+    } finally {
+      operation = 'idle';
+      button.disabled = false;
+    }
+  });
+
+  install.addEventListener('click', async () => {
+    if (operation !== 'idle' || install.hidden) return;
+    operation = 'installing';
+    button.disabled = true;
+    install.disabled = true;
+    status.textContent = 'Downloading and verifying the update. This can take up to 90 seconds…';
+    try {
+      const response = await fetch('/api/update/install', { method: 'POST', cache: 'no-store', headers: { 'X-Flect-Update': 'install' } });
+      if (response.status !== 202) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(typeof result.error === 'string' && result.error.trim() ? result.error : 'Try again or open GitHub Releases.');
+      }
+      operation = 'applying';
+      status.textContent = 'Update verified. Applying it now; Flect will close and reopen.';
+      details.hidden = true;
+      install.hidden = true;
+    } catch (error) {
+      status.textContent = 'Couldn’t install the update. ' + (error instanceof TypeError ? 'Check whether Flect is still running, then try again.' : error.message);
+      operation = 'idle';
+      button.disabled = false;
+      install.disabled = false;
+    }
+  });
 });

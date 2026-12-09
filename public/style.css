@@ -880,3 +880,23 @@ input:checked + .slider:before { transform: translateX(18px); background-color: 
 ::-webkit-scrollbar-track { background: var(--bg-card); border-left: 3px solid #000; }
 ::-webkit-scrollbar-thumb { background: var(--primary); border: 2px solid var(--bg-card); border-radius: var(--radius-sm); }
 ::-webkit-scrollbar-thumb:hover { background: var(--primary-hover); }
+
+.flect-update-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary);
+  border-radius: 0.75rem;
+  color: var(--text-main);
+}
+.flect-update-panel p { margin: 0; }
+#flectUpdateDetails { flex-basis: 100%; }
+.flect-update-panel[hidden],
+.flect-update-panel [hidden] { display: none; }
+#flectCheckUpdate:disabled,
+#flectInstallUpdate:disabled { opacity: 0.65; cursor: wait; }

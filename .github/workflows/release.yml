@@ -21,7 +21,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native-windows:
+    # Only the explicit Release dispatch on main reaches this build.
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/portable-preview.yml
+
   windows-release:
+    if: github.ref == 'refs/heads/main'
+    needs: native-windows
     name: Test and publish Windows release
     runs-on: windows-latest
 
@@ -85,6 +94,34 @@ jobs:
           $hash = (Get-FileHash "dist/${{ steps.meta.outputs.asset }}" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  ${{ steps.meta.outputs.asset }}" | Set-Content "dist/${{ steps.meta.outputs.asset }}.sha256"
 
+      - name: Download the verified native packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: flect-*-windows-*
+          path: dist/native-artifacts
+
+      - name: Stage stable updater assets
+        shell: pwsh
+        run: |
+          foreach ($arch in @('x64', 'arm64')) {
+            $portable = "flect-portable-windows-$arch"
+            $installer = "flect-installer-windows-$arch"
+            $bundle = Join-Path 'dist/native-artifacts' $portable
+            $sourceMsi = Join-Path (Join-Path 'dist/native-artifacts' $installer) "$installer.msi"
+            if (-not (Test-Path -LiteralPath (Join-Path $bundle 'flect-preview.exe'))) {
+              throw "Missing verified $arch portable bundle."
+            }
+            if (-not (Test-Path -LiteralPath $sourceMsi)) {
+              throw "Missing verified $arch MSI."
+            }
+            Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath "dist/$portable.zip"
+            Copy-Item -LiteralPath $sourceMsi -Destination "dist/$installer.msi"
+            foreach ($name in @("$portable.zip", "$installer.msi")) {
+              $hash = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $name" | Set-Content "dist/$name.sha256"
+            }
+          }
+
       - name: Build release notes from changelog
         shell: pwsh
         run: |
@@ -106,6 +143,12 @@ jobs:
             '--generate-notes',
             '--fail-on-no-commits'
           )
+
+          foreach ($arch in @('x64', 'arm64')) {
+            foreach ($name in @("flect-portable-windows-$arch.zip", "flect-installer-windows-$arch.msi")) {
+              $arguments += @("dist/$name", "dist/$name.sha256")
+            }
+          }
 
           if ($env:IS_PRERELEASE -eq 'true') {
             $arguments += @('--prerelease', '--latest=false')

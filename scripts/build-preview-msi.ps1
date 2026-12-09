@@ -16,7 +16,7 @@ if ($output.StartsWith($bundle + '\', [StringComparison]::OrdinalIgnoreCase)) {
 }
 if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 
-$required = @('flect-preview.exe', 'server.js', 'runtime/node.exe', 'package.json')
+$required = @('flect-preview.exe', 'public/index.html', 'public/favicon.ico', 'package.json')
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $bundle $file) -PathType Leaf)) {
         throw "Portable bundle is missing $file."
@@ -106,7 +106,8 @@ $($refs -join "\n")
     if ($LASTEXITCODE -ne 0) { throw 'Could not install the pinned WiX tool.' }
     $source = Join-Path $PSScriptRoot '../installer/FlectPreview.wxs'
     $msi = Join-Path $buildRoot 'flect-preview.msi'
-    & (Join-Path $toolPath 'wix.exe') build -arch $Architecture -d "Version=$version" -b "Payload=$stage" -o $msi $source $generated
+    $icon = Join-Path $stage 'public/favicon.ico'
+    & (Join-Path $toolPath 'wix.exe') build -arch $Architecture -d "Version=$version" -d "IconPath=$icon" -b "Payload=$stage" -o $msi $source $generated
     if ($LASTEXITCODE -ne 0) { throw 'WiX MSI build failed.' }
     New-Item -ItemType Directory -Path (Split-Path -Parent $output) -Force | Out-Null
     Move-Item -LiteralPath $msi -Destination $output

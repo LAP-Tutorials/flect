@@ -1,6 +1,7 @@
 name: Windows preview packages
 
 on:
+  workflow_call:
   pull_request:
     branches: [main]
     paths:
@@ -38,10 +39,6 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          architecture: ${{ matrix.arch }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'

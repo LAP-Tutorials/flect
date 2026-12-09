@@ -1,15 +1,15 @@
 # Flect Rust launcher previews for Windows
 
 The same Flect dashboard ships in two forms for each architecture. Flect's
-launcher is written in Rust. The ZIP and installer both bundle Node and npm's
-locked production dependencies; end users don't install or run Node or npm.
+launcher and local dashboard server are written in Rust. These test packages
+do not contain or launch Node or npm. The browser UI remains web-based.
 
 | PC | Portable download | Installer download |
 | --- | --- | --- |
 | Windows x64 (Intel or AMD) | `flect-portable-windows-x64` | `flect-installer-windows-x64` |
 | Windows 11 ARM64 | `flect-portable-windows-arm64` | `flect-installer-windows-arm64` |
 
-The launcher, Node, and scrcpy are native for the specified architecture. The
+The Flect executable and scrcpy are native for the specified architecture. The
 upstream ARM64 scrcpy archive still runs its bundled Windows ADB through
 emulation. Test pairing and mirroring rather than assuming that ARM64 support
 changes their performance.
@@ -30,15 +30,23 @@ Close any running Flect first to free port 3000. Keep the console window open an
 use **http://localhost:3000** if the browser doesn't open. Try pairing, mirroring,
 and recording on each PC. If testing an install over a previous preview, close
 Flect before installing. Preview builds bundle a fixed scrcpy version; to change
-it, download a newer preview rather than updating it inside the app.
+it, download a newer matching package instead. The dashboard's **Check for updates**
+button checks official stable GitHub Releases. When a newer matching package is
+available, **Download and install** verifies its size and GitHub-published
+SHA-256 before applying it. Stop mirroring/recording first. The MSI updates the
+installed copy; a portable update opens a new sibling folder and leaves the old
+folder and its recordings intact. No update is installed without a click. PR
+artifacts and prereleases are not offered as updates. If a release has no
+compatible verified package, use the release-page link instead.
 
-The existing `run.bat` and manual release workflow remain unchanged.
+The existing `run.bat` remains available. The manual release workflow also builds
+and tests these Windows packages; pushing the branch does not publish a release.
 
 ## Build locally
 
 Use PowerShell 7, Rust with the architecture's MSVC target and Visual Studio C++
-build tools, .NET SDK 8 for WiX, and the official Windows Node.js 22 distribution
-for your target architecture.
+build tools, and .NET SDK 8 for WiX. The Windows SDK resource compiler is needed
+to embed the Flect icon.
 
 ```powershell
 # Use arm64 and aarch64-pc-windows-msvc on a Windows ARM64 development PC.

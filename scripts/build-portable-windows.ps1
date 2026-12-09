@@ -51,18 +51,6 @@ function Assert-PeMachine
 if (Test-Path -LiteralPath $destination) {
     throw "Output already exists: $destination. Move it aside before rebuilding."
 }
-$nodePlatform = & node -p "process.platform + ' ' + process.arch"
-if ($LASTEXITCODE -ne 0 -or $nodePlatform -ne "win32 $Architecture") {
-    throw "Building this preview requires a Windows $Architecture Node.js installation."
-}
-$nodeExe = & node -p 'process.execPath'
-if ($LASTEXITCODE -ne 0) { throw 'Could not locate the Node executable.' }
-$nodeLicense = Join-Path (Split-Path -Parent $nodeExe) 'LICENSE'
-if (-not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) {
-    throw 'Node LICENSE is missing. Use an official Windows Node distribution.'
-}
-Assert-PeMachine $nodeExe $asset.Machine
-
 New-Item -ItemType Directory -Path (Join-Path $staging 'bundle') -Force | Out-Null
 try {
     $bundle = Join-Path $staging 'bundle'
@@ -83,25 +71,15 @@ try {
     }
     Move-Item -LiteralPath $scrcpy -Destination (Join-Path $bundle 'scrcpy-runtime')
 
-    foreach ($name in @('server.js', 'package.json', 'package-lock.json', 'public', 'lib', 'LICENSE')) {
+    foreach ($name in @('public', 'LICENSE')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $bundle -Recurse
     }
+    $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+    @{name = 'flect-preview'; version = $version} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $bundle 'package.json')
     Copy-Item -LiteralPath (Join-Path $root 'docs/portable-preview.md') -Destination (Join-Path $bundle 'START-HERE.md')
-    $runtime = Join-Path $bundle 'runtime'
-    New-Item -ItemType Directory -Path $runtime | Out-Null
-    Copy-Item -LiteralPath $nodeExe -Destination (Join-Path $runtime 'node.exe')
-    Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtime 'LICENSE')
     $exe = Join-Path $targetDir ($asset.Target + '/release/flect-preview.exe')
     Assert-PeMachine $exe $asset.Machine
     Copy-Item -LiteralPath $exe -Destination $bundle
-
-    Push-Location $bundle
-    try {
-        & npm.cmd ci --omit=dev --ignore-scripts --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw 'Could not stage the locked production dependencies.' }
-    } finally {
-        Pop-Location
-    }
 
     Move-Item -LiteralPath $bundle -Destination $destination
     Write-Host "Portable preview ready: $destination"
