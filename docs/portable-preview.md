@@ -26,8 +26,9 @@ request. These are unsigned test artifacts, not a GitHub release.
   screenshots, and Flect's device cache are stored in `%LOCALAPPDATA%\Flect\Preview`
   and are not removed on uninstall. Remove the app via Windows Installed apps.
 
-Close any running Flect first to free port 3000. Keep the console window open and
-use **http://localhost:3000** if the browser doesn't open. Try pairing, mirroring,
+Flect prefers port 3000, then chooses a free localhost port if it is busy. Keep
+the console window open and use the address printed there if the browser doesn't
+open. Close an older Flect instance before switching versions. Try pairing, mirroring,
 and recording on each PC. If testing an install over a previous preview, close
 Flect before installing. Preview builds bundle a fixed scrcpy version; to change
 it, download a newer matching package instead. The dashboard's **Check for updates**

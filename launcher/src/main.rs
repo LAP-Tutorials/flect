@@ -29,7 +29,7 @@ use tokio::{net::TcpListener, process::Command, sync::broadcast, time::timeout};
 use tower_http::services::ServeDir;
 
 const PORT: u16 = 3000;
-const DASHBOARD_URL: &str = "http://localhost:3000";
+const ADJACENT_PORTS: u16 = 10;
 
 #[derive(Clone)]
 struct AppEvent {
@@ -132,17 +132,37 @@ fn data_dir(root: &Path, local: Option<PathBuf>) -> io::Result<PathBuf> {
     Ok(root.to_path_buf())
 }
 
-fn local_host(host: &str) -> bool {
-    matches!(host, "localhost:3000" | "127.0.0.1:3000")
+fn local_host(host: &str, bound_port: u16) -> bool {
+    host.rsplit_once(':').is_some_and(|(name, port)| {
+        (name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1")
+            && port.parse::<u16>().ok() == Some(bound_port)
+    })
 }
 
-async fn guard(request: Request, next: Next) -> Response {
+async fn bind_dashboard(preferred: u16) -> io::Result<TcpListener> {
+    let local = std::net::Ipv4Addr::LOCALHOST;
+    for port in preferred..=preferred.saturating_add(ADJACENT_PORTS) {
+        match TcpListener::bind((local, port)).await {
+            Ok(listener) => return Ok(listener),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    // If the nearby ports are taken too, ask the OS to reserve a free one.
+    TcpListener::bind((local, 0)).await
+}
+
+async fn guard(State(port): State<u16>, request: Request, next: Next) -> Response {
     let headers = request.headers();
     let host = headers
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    if !local_host(host) {
+    if !local_host(host, port) {
         return (StatusCode::FORBIDDEN, "Flect is available only on this PC.").into_response();
     }
     if request.method() != Method::GET && request.method() != Method::HEAD {
@@ -249,6 +269,17 @@ async fn run(no_browser: bool) -> io::Result<()> {
         }
     }
 
+    let listener = bind_dashboard(PORT)
+        .await
+        .map_err(|e| io::Error::new(e.kind(), format!("Could not open a local Flect port: {e}")))?;
+    let port = listener.local_addr()?.port();
+    let dashboard_url = format!("http://localhost:{port}");
+    if port != PORT {
+        state.log(format!(
+            "Port {PORT} was unavailable. Using local port {port} instead."
+        ));
+    }
+
     let routes = Router::new()
         .route("/api/status", get(status))
         .route("/api/events", get(events))
@@ -259,26 +290,17 @@ async fn run(no_browser: bool) -> io::Result<()> {
         .merge(mirror::routes())
         .fallback_service(ServeDir::new(root.join("public")))
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(middleware::from_fn(guard))
+        .layer(middleware::from_fn_with_state(port, guard))
         .with_state(state.clone());
 
-    let listener =
-        TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, PORT))
-            .await
-            .map_err(|e| {
-                io::Error::new(
-            e.kind(),
-            format!("Could not open port {PORT}: {e}. Close any other Flect window and try again."),
-        )
-            })?;
-    state.log(format!("Flect Preview is running at {DASHBOARD_URL}"));
+    state.log(format!("Flect Preview is running at {dashboard_url}"));
     if !no_browser {
         #[cfg(windows)]
         if let Err(err) = std::process::Command::new("explorer.exe")
-            .arg(DASHBOARD_URL)
+            .arg(&dashboard_url)
             .spawn()
         {
-            state.log(format!("Open {DASHBOARD_URL} in your browser ({err})."));
+            state.log(format!("Open {dashboard_url} in your browser ({err})."));
         }
     }
     // End the listener and all SSE connections promptly on Ctrl+C. An SSE
@@ -315,10 +337,23 @@ mod tests {
 
     #[test]
     fn only_accepts_the_local_dashboard_host() {
-        assert!(local_host("localhost:3000"));
-        assert!(local_host("127.0.0.1:3000"));
-        assert!(!local_host("example.org:3000"));
-        assert!(!local_host("localhost.example.org:3000"));
+        assert!(local_host("localhost:3000", 3000));
+        assert!(local_host("127.0.0.1:3001", 3001));
+        assert!(!local_host("localhost:3000", 3001));
+        assert!(!local_host("example.org:3000", 3000));
+        assert!(!local_host("localhost.example.org:3000", 3000));
+    }
+
+    #[tokio::test]
+    async fn keeps_an_occupied_port_intact_and_binds_another_loopback_port() {
+        let busy = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let address = busy.local_addr().unwrap();
+        let fallback = bind_dashboard(address.port()).await.unwrap();
+        assert_ne!(fallback.local_addr().unwrap().port(), address.port());
+        assert!(fallback.local_addr().unwrap().ip().is_loopback());
+        assert!(TcpListener::bind(address).await.is_err());
     }
 
     #[test]

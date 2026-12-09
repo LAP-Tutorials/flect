@@ -20,17 +20,33 @@ $sentinel = Join-Path $data ('smoke-test-' + [Guid]::NewGuid().ToString('N') + '
 
 function Test-Dashboard
 {
-    param([string]$Folder, [string]$Label)
+    param([string]$Folder, [string]$Label, [switch]$OccupyDefaultPort)
     $out = Join-Path $env:RUNNER_TEMP "flect-$Label.out"
     $err = Join-Path $env:RUNNER_TEMP "flect-$Label.err"
-    $proc = Start-Process -FilePath (Join-Path $Folder 'flect-preview.exe') -ArgumentList @('--no-pause', '--no-browser') -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
+    $blocker = $null
+    $proc = $null
     try {
+        if ($OccupyDefaultPort) {
+            $blocker = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 3000)
+            $blocker.Start()
+        }
+        $proc = Start-Process -FilePath (Join-Path $Folder 'flect-preview.exe') -ArgumentList @('--no-pause', '--no-browser') -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
         $ready = $false
+        $port = $null
         for ($i = 0; $i -lt 20; $i++) {
             $proc.Refresh()
             if ($proc.HasExited) { break }
+            if (-not $port) {
+                $message = Get-Content -LiteralPath $out -Raw -ErrorAction SilentlyContinue
+                if ($message -match 'Flect Preview is running at http://localhost:(\d+)') {
+                    $port = [int]$Matches[1]
+                } else {
+                    Start-Sleep -Seconds 1
+                    continue
+                }
+            }
             try {
-                $response = Invoke-WebRequest -Uri 'http://localhost:3000/' -TimeoutSec 2
+                $response = Invoke-WebRequest -Uri "http://127.0.0.1:${port}/" -TimeoutSec 2
                 if ($response.StatusCode -eq 200 -and $response.Content -match '<title>[^<]*Flect') {
                     $ready = $true
                     break
@@ -40,15 +56,20 @@ function Test-Dashboard
             }
         }
         if (-not $ready) { throw "The $Label launcher did not start the Flect dashboard." }
-        $status = Invoke-RestMethod -Uri 'http://localhost:3000/api/status' -TimeoutSec 12
+        if ($OccupyDefaultPort -and $port -eq 3000) { throw 'Expected Flect to use a different port.' }
+        if (-not $OccupyDefaultPort -and $port -ne 3000) { throw 'Expected Flect to prefer port 3000.' }
+        $status = Invoke-RestMethod -Uri "http://127.0.0.1:${port}/api/status" -TimeoutSec 12
         if (-not $status.scrcpyInstalled -or $null -eq $status.devices -or $null -eq $status.autoDiscovery) {
             throw "The $Label native dashboard did not expose the expected device status."
         }
         $proc.Refresh()
-        Write-Host "$Label native dashboard working set: $([Math]::Round($proc.WorkingSet64 / 1MB, 1)) MiB (runner sample, no phone)"
+        Write-Host "$Label dashboard on port ${port}: $([Math]::Round($proc.WorkingSet64 / 1MB, 1)) MiB (runner sample, no phone)"
     } finally {
-        $proc.Refresh()
-        if (-not $proc.HasExited) { taskkill.exe /T /F /PID $proc.Id | Out-Host }
+        if ($proc) {
+            $proc.Refresh()
+            if (-not $proc.HasExited) { taskkill.exe /T /F /PID $proc.Id | Out-Host }
+        }
+        if ($blocker) { $blocker.Stop() }
         Get-Content -ErrorAction SilentlyContinue $out, $err
     }
 }
@@ -76,7 +97,7 @@ if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $shortcut)) 
 if ($LASTEXITCODE -ne 0) { throw 'Bundled scrcpy did not start.' }
 & (Join-Path $portable 'scrcpy-runtime/adb.exe') version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled ADB did not start.' }
-Test-Dashboard $portable 'portable'
+Test-Dashboard $portable 'portable' -OccupyDefaultPort
 Invoke-Installer '/i' 'install'
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $installed $marker) -PathType Leaf)) {
