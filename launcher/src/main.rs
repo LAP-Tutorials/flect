@@ -2,6 +2,7 @@ mod apply_update;
 mod devices;
 mod mirror;
 mod owned;
+mod recording;
 mod update;
 
 use axum::{
@@ -155,8 +156,12 @@ fn install_dir(executable: &Path) -> io::Result<&Path> {
         .ok_or_else(|| io::Error::other("Could not locate the Flect preview folder."))
 }
 
+fn is_installed(root: &Path) -> bool {
+    root.join("installed-preview.flag").is_file()
+}
+
 fn data_dir(root: &Path, local: Option<PathBuf>) -> io::Result<PathBuf> {
-    if root.join("installed-preview.flag").is_file() {
+    if is_installed(root) {
         return local
             .filter(|p| p.is_absolute())
             .map(|p| p.join("Flect").join("Preview"))

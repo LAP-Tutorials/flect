@@ -17,10 +17,8 @@ changes their performance.
 ## Connect a phone by QR
 
 In Flect, choose **Pair with QR code**, then scan from **Wireless debugging**
-on the phone. Flect tries to connect automatically and selects the phone when
-it is ready. Select **Start Mirroring** in Step 4 to open the mirror, or use
-the existing settings first. If Flect can pair but not connect, it fills the
-phone's IP in Step 4. Enter only the port from **IP address & Port** on the
+on the phone. After pairing, Flect fills in the phone's IP and jumps to
+**Step 4: Connect and Mirror**. Enter only the port from **IP address & Port** on the
 phone's main **Wireless debugging** screen, not the temporary pairing port.
 Click **Connect Wirelessly**, then **Start Mirroring**.
 
@@ -32,9 +30,11 @@ request. These are unsigned test artifacts, not a GitHub release.
 - **Portable:** extract the entire ZIP to a writable folder and run
   `flect-preview.exe` from there. Recordings and data stay with the folder.
 - **Installer:** download and double-click the standalone `.msi`. No extraction
-  needed. Then launch **Flect** from Start. This installs for your current user. Recordings,
-  screenshots, and Flect's device cache are stored in `%LOCALAPPDATA%\Flect\Preview`
-  and are not removed on uninstall. Remove the app via Windows Installed apps.
+  needed. Then launch **Flect** from Start. New MP4s save directly to your
+  Windows **Videos** folder, including if you've moved that folder. Screenshots
+  and Flect's device cache stay in `%LOCALAPPDATA%\Flect\Preview`. Older recordings
+  in the `recordings` subfolder are not moved. Uninstalling does not remove your
+  clips or data.
 
 Flect prefers port 3000, then chooses a free localhost port if it is busy. Keep
 the console window open and use the address printed there if the browser doesn't

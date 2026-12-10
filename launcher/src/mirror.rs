@@ -231,11 +231,21 @@ async fn start(State(s): State<AppState>, Json(settings): Json<Settings>) -> Res
         }
     }
     let recording = if settings.record {
-        let folder = s.data.join("recordings");
-        if let Err(e) = tokio::fs::create_dir_all(&folder).await {
-            return failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        let path = match crate::recording::destination(&s.root, &s.data, now_ms()) {
+            Ok(path) => path,
+            Err(e) => return failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Could not locate the Videos folder: {e} Turn off Record Screen Session to mirror without recording."),
+            ),
+        };
+        if let Err(e) =
+            tokio::fs::create_dir_all(path.parent().expect("recording has a folder")).await
+        {
+            return failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Could not open the recording folder: {e}. Turn off Record Screen Session to mirror without recording."),
+            );
         }
-        let path = folder.join(format!("recording_{}.mp4", now_ms()));
         command.arg("--record").arg(&path);
         Some(path)
     } else {
@@ -274,6 +284,9 @@ async fn start(State(s): State<AppState>, Json(settings): Json<Settings>) -> Res
             let _ = child.start_kill();
             return failure(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
+    }
+    if let Some(path) = &recording {
+        s.log(format!("Recording to {}", path.display()));
     }
     *slot = Some(Session {
         child,
@@ -367,10 +380,7 @@ pub async fn stop_owned(s: &AppState) -> Response {
     *slot = None;
     if let Some(path) = saved {
         if tokio::fs::metadata(&path).await.is_ok_and(|m| m.len() > 0) {
-            return success(format!(
-                "Recording saved to recordings/{}.",
-                path.file_name().unwrap_or_default().to_string_lossy()
-            ));
+            return success(format!("Recording saved to {}", path.display()));
         }
         return failure(
             StatusCode::INTERNAL_SERVER_ERROR,

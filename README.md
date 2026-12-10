@@ -52,7 +52,7 @@ https://github.com/user-attachments/assets/f3303a33-21b9-41c9-b441-f745132f3007
 - **Device discovery** — Auto-scan the network for wireless debugging endpoints + manual rescan
 - **Full mirroring controls** — Resolution, bitrate, FPS, stay awake, turn screen off, always on top, touch indicators, audio toggle
 - **Live settings** — Apply supported options while a session is already running
-- **Screen recording** — Save MP4s to `./recordings` with graceful stop so files stay playable
+- **Screen recording** — Save MP4s directly in Windows **Videos** in the installed app, or in `./recordings` in the portable bundle. Stop gracefully so files stay playable.
 - **Screen preview** — Capture a still snapshot in the phone mockup; auto-saved to `./screenshots`
 - **Device memory** — Remembers human-readable device names across reconnects
 - **Real-time dashboard** — Dark UI, toast notifications, and live logs over SSE
