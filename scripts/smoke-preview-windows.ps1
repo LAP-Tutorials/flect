@@ -13,7 +13,9 @@ if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true') {
 $portable = (Resolve-Path -LiteralPath $BundlePath).Path
 $msi = (Resolve-Path -LiteralPath $InstallerPath).Path
 $installed = Join-Path $env:LOCALAPPDATA 'Programs/Flect Preview'
-$shortcut = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs/Flect Preview.lnk'
+$startMenu = Join-Path $env:APPDATA 'Microsoft/Windows/Start Menu/Programs'
+$shortcut = Join-Path $startMenu 'Flect.lnk'
+$oldShortcut = Join-Path $startMenu 'Flect Preview.lnk'
 $data = Join-Path $env:LOCALAPPDATA 'Flect/Preview'
 $marker = 'installed-preview.flag'
 $sentinel = Join-Path $data ('smoke-test-' + [Guid]::NewGuid().ToString('N') + '.txt')
@@ -47,7 +49,7 @@ function Test-Dashboard
             if ($proc.HasExited) { break }
             if (-not $port) {
                 $message = Get-Content -LiteralPath $out -Raw -ErrorAction SilentlyContinue
-                if ($message -match 'Flect Preview is running at http://127\.0\.0\.1:(\d+)') {
+                if ($message -match 'Flect is running at http://127\.0\.0\.1:(\d+)') {
                     $port = [int]$Matches[1]
                 } else {
                     Start-Sleep -Seconds 1
@@ -126,7 +128,7 @@ function Invoke-Installer
 if (Test-Path -LiteralPath (Join-Path $portable $marker)) {
     throw 'The portable preview unexpectedly contains the installer marker.'
 }
-if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $shortcut)) {
+if ((Test-Path -LiteralPath $installed) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $oldShortcut)) {
     throw 'The smoke runner must start without an installed Flect preview.'
 }
 
@@ -135,24 +137,44 @@ if ($LASTEXITCODE -ne 0) { throw 'Bundled scrcpy did not start.' }
 & (Join-Path $portable 'scrcpy-runtime/adb.exe') version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled ADB did not start.' }
 Test-Dashboard $portable 'portable' -OccupyDefaultPort
+New-Item -ItemType Directory -Path $data -Force | Out-Null
+Set-Content -LiteralPath $sentinel -Value 'must survive install and uninstall'
 Invoke-Installer '/i' 'install'
 try {
     if (-not (Test-Path -LiteralPath (Join-Path $installed $marker) -PathType Leaf)) {
         throw 'The MSI did not install the launcher marker.'
     }
     if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) {
-        throw 'The MSI did not create the Start menu shortcut.'
+        throw 'The MSI did not create the Flect Start menu shortcut.'
+    }
+    if (Test-Path -LiteralPath $oldShortcut) {
+        throw 'The MSI created a legacy Flect Preview shortcut.'
+    }
+    $arp = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+        Where-Object { $_.DisplayName -ceq 'Flect' -and $_.Publisher -eq 'L.A.P.' })
+    if ($arp.Count -ne 1) {
+        throw 'Expected exactly one Flect entry in Installed apps for the current user.'
+    }
+    $app = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $installed 'flect-preview.exe'))
+    if ($app.ProductName -cne 'Flect' -or $app.FileDescription -cne 'Flect') {
+        throw 'The launcher still has outdated product details.'
     }
     Test-Dashboard $installed 'installed'
     if (-not (Test-Path -LiteralPath $data -PathType Container)) {
         throw 'The installed preview did not initialize its separate user-data directory.'
     }
-    Set-Content -LiteralPath $sentinel -Value 'must survive uninstall'
+    if ((Get-Content -LiteralPath $sentinel -Raw).Trim() -ne 'must survive install and uninstall') {
+        throw 'The MSI changed existing Flect data during install.'
+    }
+    Write-Host 'Installed apps, Start menu, and executable details show Flect.'
 } finally {
     Invoke-Installer '/x' 'uninstall'
 }
 if ((Test-Path -LiteralPath (Join-Path $installed 'flect-preview.exe')) -or (Test-Path -LiteralPath $shortcut)) {
     throw 'The MSI uninstall did not remove the launcher and shortcut.'
+}
+if (Test-Path -LiteralPath $arp[0].PSPath) {
+    throw 'The MSI uninstall left the Installed apps entry behind.'
 }
 if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) {
     throw 'The MSI uninstall removed user data.'

@@ -392,7 +392,7 @@ async fn run(no_browser: bool) -> io::Result<()> {
         .layer(middleware::from_fn_with_state(port, guard))
         .with_state(state.clone());
 
-    state.log(format!("Flect Preview is running at {dashboard_url}"));
+    state.log(format!("Flect is running at {dashboard_url}"));
     if !no_browser {
         #[cfg(windows)]
         if let Err(err) = std::process::Command::new("explorer.exe")

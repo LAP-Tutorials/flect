@@ -22,7 +22,7 @@ request. These are unsigned test artifacts, not a GitHub release.
 - **Portable:** extract the entire ZIP to a writable folder and run
   `flect-preview.exe` from there. Recordings and data stay with the folder.
 - **Installer:** download and double-click the standalone `.msi`. No extraction
-  needed. Then launch **Flect Preview** from Start. This installs for your current user. Recordings,
+  needed. Then launch **Flect** from Start. This installs for your current user. Recordings,
   screenshots, and Flect's device cache are stored in `%LOCALAPPDATA%\Flect\Preview`
   and are not removed on uninstall. Remove the app via Windows Installed apps.
 
