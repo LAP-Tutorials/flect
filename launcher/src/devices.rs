@@ -29,12 +29,11 @@ struct Session {
     message: String,
     image: String,
     started: u64,
-    device_id: Option<String>,
     paired_ip: Option<IpAddr>,
 }
 impl Session {
     fn value(&self, include_image: bool) -> Value {
-        let mut v = json!({"id":self.id,"status":self.status,"message":self.message,"startedAt":self.started,"expiresAt":self.started+120000,"deviceId":self.device_id,"pairedIp":self.paired_ip});
+        let mut v = json!({"id":self.id,"status":self.status,"message":self.message,"startedAt":self.started,"expiresAt":self.started+120000,"pairedIp":self.paired_ip});
         if include_image {
             v["qrDataUrl"] = json!(self.image);
         }
@@ -111,7 +110,7 @@ async fn pair(State(s): State<AppState>, Json(r): Json<Endpoint>) -> Response {
             if let (Ok(peer), Some(guid)) = (host.parse::<SocketAddr>(), paired_guid(&msg)) {
                 let guid = guid.to_owned();
                 tokio::spawn(async move {
-                    if wait_for_connection(&s, None, peer, &guid).await.is_some() {
+                    if wait_for_connection(&s, peer, &guid).await.is_some() {
                         s.log("Connected to the newly paired device.");
                     }
                 });
@@ -305,7 +304,6 @@ async fn qr_start(State(s): State<AppState>) -> Response {
         message: "Waiting for your phone to scan the code…".into(),
         image,
         started: now(),
-        device_id: None,
         paired_ip: None,
     };
     let value = session.value(true);
@@ -386,28 +384,10 @@ fn connected_device(output: &str, guid: &str, endpoint: Option<SocketAddr>) -> O
     })
 }
 
-async fn qr_is_connecting(s: &AppState, id: Option<&str>) -> bool {
-    match id {
-        Some(id) => s
-            .devices
-            .qr
-            .lock()
-            .await
-            .as_ref()
-            .is_some_and(|v| v.id == id && v.status == "connecting"),
-        None => true,
-    }
-}
-
-async fn wait_for_connection(
-    s: &AppState,
-    id: Option<&str>,
-    peer: SocketAddr,
-    guid: &str,
-) -> Option<String> {
+async fn wait_for_connection(s: &AppState, peer: SocketAddr, guid: &str) -> Option<String> {
     tokio::time::timeout(CONNECT_TIMEOUT, async {
         let mut last_try = None;
-        while qr_is_connecting(s, id).await {
+        loop {
             // ADB itself can auto-connect before its service appears in mdns services.
             let list = run(s, &["devices", "-l"]).await.unwrap_or_default();
             if let Some(device) = connected_device(&list, guid, None) {
@@ -422,8 +402,7 @@ async fn wait_for_connection(
                         |(previous, instant): (SocketAddr, tokio::time::Instant)| {
                             previous != addr || instant.elapsed() >= Duration::from_secs(3)
                         },
-                    ) && qr_is_connecting(s, id).await
-                    {
+                    ) {
                         last_try = Some((addr, tokio::time::Instant::now()));
                         let _ = run(s, &["connect", &addr.to_string()]).await;
                     }
@@ -431,14 +410,13 @@ async fn wait_for_connection(
             }
             tokio::time::sleep(Duration::from_millis(750)).await;
         }
-        None
     })
     .await
     .ok()
     .flatten()
 }
 
-const PAIRED_FALLBACK: &str = "Phone paired. In Step 4, enter the port from IP address & Port on the main Wireless debugging screen, then click Connect Wirelessly. Don't use the pairing-code port.";
+const QR_PAIRED_MESSAGE: &str = "Phone paired. In Step 4, enter the port from IP address & Port on the phone’s main Wireless debugging screen.";
 
 async fn qr_poll(s: AppState, id: String, service: String, password: String) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
@@ -466,52 +444,21 @@ async fn qr_poll(s: AppState, id: String, service: String, password: String) {
                     v.message = "Phone found, completing pairing…".into();
                 }
                 let result = pair_device(&s, &peer_addr, &password).await;
-                let guid = {
-                    let mut q = s.devices.qr.lock().await;
-                    let Some(v) = q.as_mut().filter(|v| v.id == id && v.status == "pairing") else {
-                        return;
-                    };
-                    match result {
-                        Ok(msg) => {
-                            v.paired_ip = Some(peer.ip());
-                            match paired_guid(&msg) {
-                                Some(guid) => {
-                                    v.status = "connecting";
-                                    v.message =
-                                        "Phone paired. Waiting for its wireless connection…".into();
-                                    guid.to_owned()
-                                }
-                                None => {
-                                    v.status = "paired_not_connected";
-                                    v.message = PAIRED_FALLBACK.into();
-                                    return;
-                                }
-                            }
-                        }
-                        Err(msg) => {
-                            v.status = "failed";
-                            v.message = msg;
-                            return;
-                        }
-                    }
+                let mut q = s.devices.qr.lock().await;
+                let Some(v) = q.as_mut().filter(|v| v.id == id && v.status == "pairing") else {
+                    return;
                 };
-                let connected = wait_for_connection(&s, Some(&id), peer, &guid).await;
-                if let Some(v) = s
-                    .devices
-                    .qr
-                    .lock()
-                    .await
-                    .as_mut()
-                    .filter(|v| v.id == id && v.status == "connecting")
-                {
-                    if let Some(device_id) = connected {
-                        v.device_id = Some(device_id);
-                        v.status = "connected";
-                        v.message =
-                            "Phone paired and connected. You can now start mirroring.".into();
-                    } else {
-                        v.status = "paired_not_connected";
-                        v.message = PAIRED_FALLBACK.into();
+                match result {
+                    Ok(_) => {
+                        // QR completed pairing, not connection. Use only the peer's
+                        // IP; Android's connect port is not the QR pairing port.
+                        v.paired_ip = Some(peer.ip());
+                        v.status = "paired";
+                        v.message = QR_PAIRED_MESSAGE.into();
+                    }
+                    Err(msg) => {
+                        v.status = "failed";
+                        v.message = msg;
                     }
                 }
                 return;
@@ -533,7 +480,7 @@ async fn qr_status(State(s): State<AppState>, Query(r): Query<SessionRequest>) -
 async fn qr_cancel(State(s): State<AppState>, Json(r): Json<SessionRequest>) -> Response {
     if let Some(v) = s.devices.qr.lock().await.as_mut().filter(|v| {
         r.id.as_deref().is_none_or(|id| id == v.id.as_str())
-            && matches!(v.status, "waiting" | "pairing" | "connecting")
+            && matches!(v.status, "waiting" | "pairing")
     }) {
         v.status = "cancelled";
         v.message = "QR pairing cancelled.".into();

@@ -169,13 +169,14 @@
               <!-- QR Pairing Box -->
               <fieldset class="wizard-fieldset">
                 <legend>Pair with QR Code</legend>
-                <p class="fieldset-help">Generate a QR code, then on your phone tap <strong>Pair device with QR code</strong> and scan it. Flect will find and pair the phone automatically.</p>
+                <p class="fieldset-help">Generate a QR code, then on your phone tap <strong>Pair device with QR code</strong> and scan it. Flect will pair the phone, fill in its IP and take you to the connection step.</p>
                 <button id="btnQrPair" class="btn btn-secondary btn-block">Generate Pairing QR Code</button>
                 <div id="qrPairingPanel" class="qr-pairing-panel hidden" aria-live="polite">
                   <div class="qr-code-frame">
                     <img id="qrPairingImage" alt="One-time Android wireless debugging pairing QR code">
                   </div>
                   <p id="qrPairingStatus" class="qr-pairing-status">Waiting for the phone to scan...</p>
+                  <button type="button" id="btnQrContinue" class="btn btn-outline btn-sm hidden">Go to Step 4</button>
                   <button id="btnQrCancel" class="btn btn-outline btn-sm">Cancel QR Pairing</button>
                 </div>
               </fieldset>
@@ -206,9 +207,9 @@
               </fieldset>
 
               <!-- Connection Box -->
-              <fieldset class="wizard-fieldset margin-top-md">
+              <fieldset id="step4Connect" class="wizard-fieldset margin-top-md">
                 <legend>Step 4: Connect and Mirror</legend>
-                <p class="fieldset-help" id="connectionHelp">After scanning a QR code, Flect fills in the IP if you need to connect manually. Use the port from <strong>IP address &amp; Port</strong> on the phone's main <strong>Wireless debugging</strong> screen, not the pairing-code port.</p>
+                <p class="fieldset-help" id="connectionHelp">After QR pairing, the IP is already filled in. Enter only the number after the colon under <strong>IP address &amp; Port</strong> on your phone’s main <strong>Wireless debugging</strong> screen. Don’t use the port from the pairing-code pop-up.</p>
                 <div class="form-row">
                   <div class="form-group flex-2">
                     <label for="connectIp">Connection IP Address</label>

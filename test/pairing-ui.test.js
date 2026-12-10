@@ -48,58 +48,89 @@ const qrSource = source.slice(
   source.indexOf('  async function pollQrPairingStatus(')
 );
 
-test('QR pairing keeps waiting while connecting and selects a verified online device', async () => {
-  const renderCalls = [];
+function qrHarness({ reducedMotion = false } = {}) {
+  const events = [];
   const state = {
     mirroringActive: false,
     selectedDeviceId: 'other-phone',
-    devices: [{ id: 'online-phone', status: 'device' }]
+    devices: [{ id: 'other-phone', status: 'device' }]
   };
-  let stopped = 0;
   const button = { disabled: true };
   const mod = {
     qrPairingStatus: {},
-    qrPairingPanel: { classList: { toggle: () => {} }, contains: () => false },
+    qrPairingPanel: { classList: { toggle: () => {} } },
     qrPairingImage: { parentElement: { classList: { toggle: () => {} } } },
     btnQrPair: button,
+    btnQrContinue: {
+      addEventListener: (_, fn) => { mod.continueToStep4 = fn; },
+      classList: { toggle: (_, hidden) => { mod.continueHidden = hidden; } }
+    },
     btnStep4Mirror: { classList: { toggle: () => {} } },
+    step4Connect: { scrollIntoView: ({ behavior, block }) => events.push(['scroll', behavior, block]) },
     step4ConnectionStatus: {},
-    step4DeviceId: null,
+    step4DeviceId: 'other-phone',
     liveUpdateInProgress: false,
     mirrorStartPending: false,
     turningOff: false,
-    connectIp: { value: '' },
-    connectPort: { value: '51234', focus: () => { mod.portFocused = true; } },
-    document: { body: {}, activeElement: button },
+    connectIp: { value: '192.168.1.1', focus: () => events.push('focus-ip') },
+    connectPort: { value: '51234', focus: ({ preventScroll }) => events.push(['focus-port', preventScroll]) },
+    document: { querySelector: () => ({ classList: { contains: () => false }, click: () => events.push('tab') }) },
+    window: { matchMedia: () => ({ matches: reducedMotion }) },
     btnQrCancel: { classList: { add: () => {} } },
-    stopQrPairingPoll: () => { stopped++; },
-    refreshStatus: async () => {},
+    stopQrPairingPoll: () => events.push('stop'),
     appState: state,
     qrPairingSessionId: 'current-qr',
-    renderDevicesList: value => renderCalls.push(value),
-    showToast: () => {}
+    showToast: (_, type, { title }) => events.push(['toast', type, title])
   };
   vm.createContext(mod);
   vm.runInContext(qrSource, mod);
-  mod.renderQrPairingSession({ id: 'current-qr', status: 'connecting', message: 'Connecting…' });
-  assert.equal(stopped, 0);
+  return { mod, events, button };
+}
+
+test('successful QR pairing immediately fills only the IP and scrolls to the port', () => {
+  const { mod, events, button } = qrHarness();
+  mod.renderQrPairingSession({ id: 'current-qr', status: 'pairing', message: 'Pairing…' });
   assert.equal(button.disabled, true);
-  assert.equal(state.selectedDeviceId, 'other-phone');
-  mod.renderQrPairingSession({ id: 'current-qr', status: 'connected', deviceId: 'online-phone', message: 'Connected' });
-  await Promise.resolve();
-  assert.equal(stopped, 1);
+  assert.deepEqual(events, []);
+  mod.renderQrPairingSession({ id: 'current-qr', status: 'paired', pairedIp: '192.168.1.45', endpoint: '192.168.1.45:51234' });
   assert.equal(button.disabled, false);
-  assert.equal(state.selectedDeviceId, 'online-phone');
-  assert.equal(mod.step4DeviceId, 'online-phone');
-  assert.equal(renderCalls.length, 1);
-  mod.renderQrPairingSession({ id: 'current-qr', status: 'paired_not_connected', pairedIp: '192.168.1.45', message: 'Use Step 4' });
   assert.equal(mod.connectIp.value, '192.168.1.45');
-  assert.equal(mod.connectPort.value, '');
-  assert.equal(mod.portFocused, true);
+  assert.equal(mod.connectPort.value, '', 'never use a stale port or the pairing port');
   assert.equal(mod.step4DeviceId, null);
   assert.equal(mod.btnStep4Mirror.disabled, true);
-  mod.renderQrPairingSession({ id: 'current-qr', status: 'paired', message: 'legacy backend output' });
-  assert.match(mod.qrPairingStatus.innerText, /Wireless debugging screen/);
+  assert.equal(mod.continueHidden, false);
+  assert.match(mod.step4ConnectionStatus.textContent, /just the port/);
+  assert.deepEqual(events, ['stop', ['toast', 'success', 'Phone Paired'], 'tab', ['scroll', 'smooth', 'center'], ['focus-port', true]]);
+  mod.connectPort.value = '43003';
+  mod.continueToStep4();
+  assert.equal(mod.connectPort.value, '43003', 'the jump button never clears in-progress input');
+});
+
+test('a backend that does not supply the IP never reuses a stale phone address', () => {
+  const { mod, events } = qrHarness({ reducedMotion: true });
+  mod.renderQrPairingSession({ id: 'current-qr', status: 'paired' });
+  assert.equal(mod.connectIp.value, '');
+  assert.equal(mod.connectPort.value, '');
+  assert.match(mod.step4ConnectionStatus.textContent, /IP and port/);
+  assert.deepEqual(events.slice(-2), [['scroll', 'instant', 'center'], 'focus-ip']);
+});
+
+test('QR status cannot move the user to Step 4 after cancellation', async () => {
+  const { mod } = qrHarness();
+  let deliver;
+  let rendered = false;
+  const pollingSource = source.slice(
+    source.indexOf('  async function pollQrPairingStatus('),
+    source.indexOf("  btnQrPair.addEventListener('click'")
+  );
+  mod.fetch = () => new Promise(resolve => { deliver = resolve; });
+  mod.renderQrPairingSession = () => { rendered = true; };
+  vm.runInContext(pollingSource, mod);
+  const poll = mod.pollQrPairingStatus();
+  mod.qrPairingSessionId = null;
+  deliver({ ok: true, json: async () => ({ success: true, session: { id: 'current-qr', status: 'paired', pairedIp: '192.168.1.45' } }) });
+  await poll;
+  assert.equal(rendered, false);
 });
 
 test('Step 4 verifies the intended phone and uses it for the mirroring shortcut', async () => {
@@ -139,7 +170,7 @@ test('Step 4 verifies the intended phone and uses it for the mirroring shortcut'
   mod.btnStep4Mirror.addEventListener = (_, handler) => { mod.quickClick = handler; };
   vm.createContext(mod);
   vm.runInContext([
-    source.slice(source.indexOf('  function updateStep4Mirroring('), source.indexOf('  function offerStep4Port(')),
+    source.slice(source.indexOf('  function updateStep4Mirroring('), source.indexOf('  function goToStep4(')),
     source.slice(source.indexOf('  async function connectDevice('), source.indexOf("  btnConnectModern.addEventListener('click'")),
     source.slice(source.indexOf('  async function startMirroring('), source.indexOf("  btnStopMirroring.addEventListener('click'"))
   ].join('\n'), mod);

@@ -97,7 +97,7 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 ### 1. Pair your phone (first time only)
 
-In Flect, click **Generate Pairing QR Code**. On your phone, open *Wireless debugging → Pair device with QR code* and scan it. Flect detects the phone and completes pairing automatically.
+In Flect, click **Generate Pairing QR Code**. On your phone, open *Wireless debugging → Pair device with QR code* and scan it. Flect pairs the phone, fills its IP address, and takes you straight to **Step 4: Connect and Mirror**.
 
 You can also use the pairing-code method:
 
@@ -115,9 +115,9 @@ QR pairing also relies on mDNS to find the phone after it scans the code. If the
 
 ### 2. Connect wirelessly
 
-1. On your phone's main **Wireless debugging** screen, note the IP and port (this port differs from the pairing port)
-2. Enter them in the **Connect** section
-3. Click **Connect**
+1. On your phone’s main **Wireless debugging** screen, look under **IP address & Port**. The number after the colon is the connection port, not the one from the pairing-code pop-up.
+2. In **Step 4: Connect and Mirror**, enter that port. If you paired using the QR code, Flect already filled in the IP.
+3. Click **Connect Wirelessly**. When the phone is online, **Start Mirroring** appears in the same section.
 
 ### 3. Start mirroring
 

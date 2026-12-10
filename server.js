@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const crypto = require('node:crypto');
+const { isIP } = require('node:net');
 const QRCode = require('qrcode');
 const { normalizePairingRequest, runAdbPair } = require('./lib/adb-pair');
 const { QR_PAIRING_TIMEOUT_MS, createQrPairingCredentials, findQrPairingEndpoint } = require('./lib/adb-qr');
@@ -413,7 +414,7 @@ function getPublicQrPairingSession(session = qrPairingSession, includeQrData = f
     message: session.message,
     startedAt: session.startedAt,
     expiresAt: session.expiresAt,
-    endpoint: session.endpoint || null
+    pairedIp: session.pairedIp || null
   };
 }
 
@@ -424,13 +425,13 @@ async function runQrPairingSession(session) {
     if (session.cancelled) return;
 
     const endpoint = findQrPairingEndpoint(`${mdns.stdout}\n${mdns.stderr}`, session.serviceName);
-    if (endpoint) {
+    const ip = endpoint?.split(':')[0];
+    if (isIP(ip || '') === 4) {
       session.status = 'pairing';
-      session.endpoint = endpoint;
-      session.message = `Phone found at ${endpoint}. Completing secure pairing...`;
+      session.message = 'Phone found. Completing secure pairing…';
       logMessage(`QR pairing phone discovered at ${endpoint}.`);
       try {
-        const result = await runAdbPair({
+        await runAdbPair({
           adbPath: paths.adb,
           cwd: paths.dir,
           endpoint,
@@ -443,9 +444,9 @@ async function runQrPairingSession(session) {
         });
         if (session.cancelled) return;
         session.status = 'paired';
-        session.message = result.message || `Successfully paired to ${endpoint}`;
-        logMessage(`QR pairing completed for ${endpoint}.`);
-        refreshAutoDiscovery();
+        session.pairedIp = ip;
+        session.message = 'Phone paired. In Step 4, enter the port from IP address & Port on the phone’s main Wireless debugging screen.';
+        logMessage('QR pairing completed. Waiting for the connection port in Step 4.');
       } catch (error) {
         if (session.cancelled) return;
         session.status = 'failed';
@@ -758,7 +759,7 @@ app.post('/api/pair/qr/start', async (req, res) => {
     message: 'Waiting for the phone to scan the QR code...',
     startedAt: new Date(now).toISOString(),
     expiresAt: now + QR_PAIRING_TIMEOUT_MS,
-    endpoint: null,
+    pairedIp: null,
     cancelled: false
   };
   qrPairingSession = session;

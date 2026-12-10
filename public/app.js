@@ -28,6 +28,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const qrPairingPanel = document.getElementById('qrPairingPanel');
   const qrPairingImage = document.getElementById('qrPairingImage');
   const qrPairingStatus = document.getElementById('qrPairingStatus');
+  const btnQrContinue = document.getElementById('btnQrContinue');
+  const step4Connect = document.getElementById('step4Connect');
   const connectIp = document.getElementById('connectIp');
   const connectPort = document.getElementById('connectPort');
   const btnConnectModern = document.getElementById('btnConnectModern');
@@ -887,63 +889,69 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
+  function goToStep4() {
+    const modernTab = document.querySelector('.tab-btn[data-tab="modern"]');
+    if (modernTab && !modernTab.classList.contains('active')) modernTab.click();
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    step4Connect.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'instant' : 'smooth' });
+    (connectIp.value ? connectPort : connectIp).focus({ preventScroll: true });
+  }
+
+  btnQrContinue.addEventListener('click', goToStep4);
+
   function offerStep4Port(pairedIp) {
-    if (!pairedIp) return;
     step4DeviceId = null;
     updateStep4Mirroring();
-    const active = document.activeElement;
-    // Never reuse a port from an earlier connection or from the QR pairing dialog.
-    // Keep a value only if the user is already typing it for this same phone.
-    if (active !== connectPort || connectIp.value !== pairedIp) connectPort.value = '';
-    connectIp.value = pairedIp;
-    step4ConnectionStatus.textContent = 'IP filled in. Enter the port shown on the main Wireless debugging screen.';
-    if (active === document.body || active === btnQrPair || qrPairingPanel.contains(active)) {
-      connectPort.focus();
-    }
+    // Never carry over a saved endpoint or use Android’s QR pairing port.
+    connectIp.value = pairedIp || '';
+    connectPort.value = '';
+    step4ConnectionStatus.textContent = pairedIp
+      ? 'IP filled in. Enter just the port shown on your phone.'
+      : 'Enter the IP and port shown on your phone.';
+    goToStep4();
   }
 
   function renderQrPairingSession(session) {
-    const connected = session.status === 'connected';
-    // The legacy Node server confirms pairing separately from connection.
-    const pairedOnly = ['paired_not_connected', 'paired'].includes(session.status);
-    const message = session.status === 'paired'
-      ? 'Phone paired. If it does not appear under Connected Devices, use the IP and port from the main Wireless debugging screen.'
+    // Both launchers finish QR pairing before the user connects in Step 4.
+    const paired = ['paired', 'paired_not_connected'].includes(session.status);
+    const connected = session.status === 'connected'; // Older native launcher.
+    const message = paired
+      ? 'Phone paired. Use the port under IP address & Port on the main Wireless debugging screen.'
       : session.message;
     qrPairingStatus.innerText = message;
-    qrPairingPanel.classList.toggle('is-success', connected);
+    qrPairingPanel.classList.toggle('is-success', paired || connected);
     qrPairingPanel.classList.toggle('is-error', ['failed', 'expired'].includes(session.status));
+    btnQrContinue.classList.toggle('hidden', !paired);
 
-    qrPairingImage.parentElement.classList.toggle('hidden', connected || pairedOnly || session.status === 'connecting');
-    if (session.status === 'connecting') {
-      btnQrPair.innerText = 'Connecting to Your Phone…';
-    }
-    if (connected || pairedOnly || ['failed', 'expired', 'cancelled'].includes(session.status)) {
+    qrPairingImage.parentElement.classList.toggle('hidden', paired || connected || session.status === 'connecting');
+    if (paired || connected || ['failed', 'expired', 'cancelled'].includes(session.status)) {
       stopQrPairingPoll();
       btnQrPair.disabled = false;
-      btnQrPair.innerText = connected ? 'Generate Another QR Code' : 'Generate New Pairing QR Code';
+      btnQrPair.innerText = 'Generate New Pairing QR Code';
       btnQrCancel.classList.add('hidden');
     }
-    if (connected) {
+    if (paired) {
+      showToast(message, 'success', { title: 'Phone Paired', duration: 6500 });
+      offerStep4Port(session.pairedIp);
+    } else if (connected) {
       showToast(message, 'success', { title: 'Phone Connected', duration: 6500 });
       refreshStatus().then(() => {
         if (!turningOff && qrPairingSessionId === session.id && session.deviceId) {
           selectStep4Device(session.deviceId);
         }
       });
-    } else if (pairedOnly) {
-      offerStep4Port(session.pairedIp);
-      showToast(message, 'info', { title: session.pairedIp ? 'Paired. Enter the port in Step 4' : 'Paired, Connection Not Confirmed', duration: 9000 });
-      refreshStatus();
     } else if (['failed', 'expired'].includes(session.status)) {
       showToast(session.message, 'error', { title: 'QR Pairing Failed', duration: 7000 });
     }
   }
 
   async function pollQrPairingStatus() {
-    if (!qrPairingSessionId) return;
+    const id = qrPairingSessionId;
+    if (!id || turningOff) return;
     try {
-      const res = await fetch(`/api/pair/qr/status?id=${encodeURIComponent(qrPairingSessionId)}`);
+      const res = await fetch(`/api/pair/qr/status?id=${encodeURIComponent(id)}`);
       const data = await res.json();
+      if (qrPairingSessionId !== id || turningOff) return;
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not read QR pairing status.');
       if (data.session.id !== qrPairingSessionId) return;
       renderQrPairingSession(data.session);
@@ -951,6 +959,7 @@ document.addEventListener('DOMContentLoaded', () => {
         qrPairingPollTimer = setTimeout(pollQrPairingStatus, 1200);
       }
     } catch (error) {
+      if (qrPairingSessionId !== id || turningOff) return;
       stopQrPairingPoll();
       btnQrPair.disabled = false;
       btnQrPair.innerText = 'Generate New Pairing QR Code';
@@ -966,6 +975,7 @@ document.addEventListener('DOMContentLoaded', () => {
     btnQrPair.disabled = true;
     btnQrPair.innerText = 'Generating...';
     qrPairingPanel.classList.remove('is-success', 'is-error');
+    btnQrContinue.classList.add('hidden');
     try {
       const res = await fetch('/api/pair/qr/start', { method: 'POST' });
       const data = await res.json();
@@ -1108,7 +1118,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const ip = connectIp.value.trim();
     const port = connectPort.value.trim();
     if (!ip || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-      step4ConnectionStatus.textContent = 'Enter the phone’s connection IP and a valid port from the main Wireless debugging screen.';
+      step4ConnectionStatus.textContent = ip
+        ? 'Enter a valid connection port (1–65535) from the main Wireless debugging screen.'
+        : 'Enter the phone’s IP and port from the main Wireless debugging screen.';
       (ip ? connectPort : connectIp).focus();
       return;
     }
