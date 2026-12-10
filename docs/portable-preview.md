@@ -6,8 +6,8 @@ do not contain or launch Node or npm. The browser UI remains web-based.
 
 | PC | Portable download | Installer download |
 | --- | --- | --- |
-| Windows x64 (Intel or AMD) | `flect-portable-windows-x64` | `flect-installer-windows-x64` |
-| Windows 11 ARM64 | `flect-portable-windows-arm64` | `flect-installer-windows-arm64` |
+| Windows x64 (Intel or AMD) | `flect-portable-windows-x64` | `flect-installer-windows-x64.msi` |
+| Windows 11 ARM64 | `flect-portable-windows-arm64` | `flect-installer-windows-arm64.msi` |
 
 The Flect executable and scrcpy are native for the specified architecture. The
 upstream ARM64 scrcpy archive still runs its bundled Windows ADB through
@@ -21,8 +21,8 @@ request. These are unsigned test artifacts, not a GitHub release.
 
 - **Portable:** extract the entire ZIP to a writable folder and run
   `flect-preview.exe` from there. Recordings and data stay with the folder.
-- **Installer:** extract the downloaded artifact, open the MSI, then launch
-  **Flect Preview** from Start. This installs for your current user. Recordings,
+- **Installer:** download and double-click the standalone `.msi`. No extraction
+  needed. Then launch **Flect Preview** from Start. This installs for your current user. Recordings,
   screenshots, and Flect's device cache are stored in `%LOCALAPPDATA%\Flect\Preview`
   and are not removed on uninstall. Remove the app via Windows Installed apps.
 
@@ -45,7 +45,9 @@ artifacts and prereleases are not offered as updates. If a release has no
 compatible verified package, use the release-page link instead.
 
 The existing `run.bat` remains available. The manual release workflow also builds
-and tests these Windows packages; pushing the branch does not publish a release.
+and tests these Windows packages. Future GitHub releases attach the installer
+as a standalone `.msi` and the portable build as a ZIP. Pushing the branch does
+not publish a release.
 
 ## Build locally
 
