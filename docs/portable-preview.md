@@ -14,6 +14,14 @@ upstream ARM64 scrcpy archive still runs its bundled Windows ADB through
 emulation. Test pairing and mirroring rather than assuming that ARM64 support
 changes their performance.
 
+## Connect a phone by QR
+
+In Flect, choose **Pair with QR code**, then scan from **Wireless debugging**
+on the phone. Flect tries to connect automatically and selects the phone when
+it is ready. Select **Start Mirroring** to open the mirror. If Flect can pair
+but not connect, use the IP address and port on the phone's main **Wireless
+debugging** screen in Flect's Connect fields, not the temporary pairing port.
+
 ## Try both versions
 
 Download from **Checks → Windows preview packages → Artifacts** on the pull

@@ -42,3 +42,45 @@ test('a stalled pairing request recovers the button and explains the timeout', a
   assert.equal(cleared, true);
   assert.match(messages[0], /35 seconds/);
 });
+
+const qrSource = source.slice(
+  source.indexOf('  function renderQrPairingSession('),
+  source.indexOf('  async function pollQrPairingStatus(')
+);
+
+test('QR pairing keeps waiting while connecting and selects a verified online device', async () => {
+  const renderCalls = [];
+  const state = {
+    mirroringActive: false,
+    selectedDeviceId: 'other-phone',
+    devices: [{ id: 'online-phone', status: 'device' }]
+  };
+  let stopped = 0;
+  const button = { disabled: true };
+  const mod = {
+    qrPairingStatus: {},
+    qrPairingPanel: { classList: { toggle: () => {} } },
+    btnQrPair: button,
+    btnQrCancel: { classList: { add: () => {} } },
+    stopQrPairingPoll: () => { stopped++; },
+    refreshStatus: async () => {},
+    appState: state,
+    qrPairingSessionId: 'current-qr',
+    renderDevicesList: value => renderCalls.push(value),
+    showToast: () => {}
+  };
+  vm.createContext(mod);
+  vm.runInContext(qrSource, mod);
+  mod.renderQrPairingSession({ id: 'current-qr', status: 'connecting', message: 'Connecting…' });
+  assert.equal(stopped, 0);
+  assert.equal(button.disabled, true);
+  assert.equal(state.selectedDeviceId, 'other-phone');
+  mod.renderQrPairingSession({ id: 'current-qr', status: 'connected', deviceId: 'online-phone', message: 'Connected' });
+  await Promise.resolve();
+  assert.equal(stopped, 1);
+  assert.equal(button.disabled, false);
+  assert.equal(state.selectedDeviceId, 'online-phone');
+  assert.equal(renderCalls.length, 1);
+  mod.renderQrPairingSession({ id: 'current-qr', status: 'paired', message: 'legacy backend output' });
+  assert.match(mod.qrPairingStatus.innerText, /Wireless debugging screen/);
+});

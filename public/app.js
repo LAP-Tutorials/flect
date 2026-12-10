@@ -860,25 +860,39 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderQrPairingSession(session) {
-    qrPairingStatus.innerText = session.message;
-    qrPairingPanel.classList.toggle('is-success', session.status === 'paired');
+    const connected = session.status === 'connected';
+    // The legacy Node server confirms pairing separately from connection.
+    const pairedOnly = ['paired_not_connected', 'paired'].includes(session.status);
+    const message = session.status === 'paired'
+      ? 'Phone paired. If it does not appear under Connected Devices, use the IP and port from the main Wireless debugging screen.'
+      : session.message;
+    qrPairingStatus.innerText = message;
+    qrPairingPanel.classList.toggle('is-success', connected);
     qrPairingPanel.classList.toggle('is-error', ['failed', 'expired'].includes(session.status));
 
-    if (session.status === 'paired') {
+    if (session.status === 'connecting') {
+      btnQrPair.innerText = 'Connecting to Your Phone…';
+    }
+    if (connected || pairedOnly || ['failed', 'expired', 'cancelled'].includes(session.status)) {
       stopQrPairingPoll();
       btnQrPair.disabled = false;
-      btnQrPair.innerText = 'Generate Another QR Code';
+      btnQrPair.innerText = connected ? 'Generate Another QR Code' : 'Generate New Pairing QR Code';
       btnQrCancel.classList.add('hidden');
-      showToast('Phone paired. If it doesn’t appear in the device list, use Scan to connect.', 'success', { title: 'Device Paired', duration: 6500 });
+    }
+    if (connected) {
+      showToast(message, 'success', { title: 'Phone Connected', duration: 6500 });
+      refreshStatus().then(() => {
+        if (qrPairingSessionId === session.id && !appState.mirroringActive
+            && appState.devices.some(device => device.id === session.deviceId && device.status === 'device')) {
+          appState.selectedDeviceId = session.deviceId;
+          renderDevicesList(appState.devices);
+        }
+      });
+    } else if (pairedOnly) {
+      showToast(message, 'info', { title: 'Paired, Connection Not Confirmed', duration: 9000 });
       refreshStatus();
-    } else if (['failed', 'expired', 'cancelled'].includes(session.status)) {
-      stopQrPairingPoll();
-      btnQrPair.disabled = false;
-      btnQrPair.innerText = 'Generate New Pairing QR Code';
-      btnQrCancel.classList.add('hidden');
-      if (session.status !== 'cancelled') {
-        showToast(session.message, 'error', { title: 'QR Pairing Failed', duration: 7000 });
-      }
+    } else if (['failed', 'expired'].includes(session.status)) {
+      showToast(session.message, 'error', { title: 'QR Pairing Failed', duration: 7000 });
     }
   }
 
@@ -890,7 +904,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not read QR pairing status.');
       if (data.session.id !== qrPairingSessionId) return;
       renderQrPairingSession(data.session);
-      if (['waiting', 'pairing'].includes(data.session.status)) {
+      if (['waiting', 'pairing', 'connecting'].includes(data.session.status)) {
         qrPairingPollTimer = setTimeout(pollQrPairingStatus, 1200);
       }
     } catch (error) {
@@ -972,11 +986,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
 
       if (data.success) {
-        addTerminalLog(`Pairing completed: ${data.message}`, 'success');
-        showToast('Paired! Now check your phone for the connection IP/Port, then click Connect.', 'success', { title: 'Device Paired', duration: 6500 });
-
-        // Auto-fill connection IP as it's usually the same as the pairing IP
-        connectIp.value = ip;
+        const message = 'Phone paired. If it does not appear under Connected Devices, use the port on the main Wireless debugging screen.';
+        addTerminalLog(message, 'success');
+        showToast(message, 'success', { title: 'Phone Paired', duration: 6500 });
+        // The pairing port is not the connection port.
+        if (!connectIp.value) connectIp.value = ip;
+        pairCode.value = '';
+        refreshStatus();
       } else {
         addTerminalLog(`Pairing failed: ${data.error}`, 'error');
         showToast(data.error || 'Pairing failed. Check the IP, Port, and Pairing Code.', 'error', { title: 'Pairing Failed' });

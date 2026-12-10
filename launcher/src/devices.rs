@@ -29,11 +29,11 @@ struct Session {
     message: String,
     image: String,
     started: u64,
-    endpoint: Option<String>,
+    device_id: Option<String>,
 }
 impl Session {
     fn value(&self, include_image: bool) -> Value {
-        let mut v = json!({"id":self.id,"status":self.status,"message":self.message,"startedAt":self.started,"expiresAt":self.started+120000,"endpoint":self.endpoint});
+        let mut v = json!({"id":self.id,"status":self.status,"message":self.message,"startedAt":self.started,"expiresAt":self.started+120000,"deviceId":self.device_id});
         if include_image {
             v["qrDataUrl"] = json!(self.image);
         }
@@ -85,10 +85,9 @@ async fn run(s: &AppState, args: &[&str]) -> Result<String, String> {
     }
 }
 fn pair_confirmed(output: &str) -> bool {
-    let output = output.to_ascii_lowercase();
-    output.contains("successfully paired")
-        && !output.contains("failed to pair")
-        && !output.contains("not paired")
+    output
+        .lines()
+        .any(|line| line.trim().starts_with("Successfully paired to "))
 }
 async fn pair_device(s: &AppState, host: &str, code: &str) -> Result<String, String> {
     match run(s, &["pair", host, code]).await {
@@ -108,10 +107,15 @@ async fn pair(State(s): State<AppState>, Json(r): Json<Endpoint>) -> Response {
     }
     match pair_device(&s, &host, code).await {
         Ok(msg) => {
-            if let Ok(peer) = host.parse::<SocketAddr>() {
-                tokio::spawn(connect_paired_host(s, peer.ip()));
+            if let (Ok(peer), Some(guid)) = (host.parse::<SocketAddr>(), paired_guid(&msg)) {
+                let guid = guid.to_owned();
+                tokio::spawn(async move {
+                    if wait_for_connection(&s, None, peer, &guid).await.is_some() {
+                        s.log("Connected to the newly paired device.");
+                    }
+                });
             }
-            ok(msg)
+            ok("Phone paired. Use the Connect port on the main Wireless debugging screen if it doesn't appear under Connected Devices.".into())
         }
         Err(e) => fail(StatusCode::BAD_GATEWAY, &e),
     }
@@ -154,7 +158,7 @@ fn parse_devices(out: &str) -> Vec<Value> {
             let mut p = l.split_whitespace();
             let id = p.next()?;
             let status = p.next()?;
-            if id.starts_with('*') || id.contains("._adb-tls-connect._tcp") {
+            if id.starts_with('*') {
                 return None;
             }
             let name = p
@@ -166,19 +170,14 @@ fn parse_devices(out: &str) -> Vec<Value> {
 }
 fn services(out: &str) -> impl Iterator<Item = (&str, &str, SocketAddr)> {
     out.lines().filter_map(|line| {
-        let parts: Vec<_> = line.split_whitespace().collect();
-        let kind = if line.contains("_adb-tls-pairing._tcp") {
-            "pairing"
-        } else if line.contains("_adb-tls-connect._tcp") {
-            "connect"
-        } else {
-            return None;
+        let mut fields = line.split_whitespace();
+        let name = fields.next()?;
+        let kind = match fields.next()?.trim_end_matches('.') {
+            "_adb-tls-pairing._tcp" => "pairing",
+            "_adb-tls-connect._tcp" => "connect",
+            _ => return None,
         };
-        Some((
-            *parts.first()?,
-            kind,
-            parts.iter().find_map(|p| p.parse::<SocketAddr>().ok())?,
-        ))
+        Some((name, kind, fields.next()?.parse::<SocketAddr>().ok()?))
     })
 }
 fn empty_discovery() -> Value {
@@ -303,7 +302,7 @@ async fn qr_start(State(s): State<AppState>) -> Response {
         message: "Waiting for your phone to scan the code…".into(),
         image,
         started: now(),
-        endpoint: None,
+        device_id: None,
     };
     let value = session.value(true);
     *s.devices.qr.lock().await = Some(session);
@@ -311,45 +310,131 @@ async fn qr_start(State(s): State<AppState>) -> Response {
     Json(json!({"success":true,"session":value})).into_response()
 }
 fn qr_endpoint(out: &str, service: &str) -> Option<SocketAddr> {
-    services(out).find_map(|(name, kind, addr)| {
-        let name = name
-            .trim_end_matches('.')
-            .strip_suffix(".local")
-            .unwrap_or(name.trim_end_matches('.'));
-        let name = name.strip_suffix("._adb-tls-pairing._tcp").unwrap_or(name);
-        (kind == "pairing" && name == service).then_some(addr)
-    })
-}
-// Pairing intent covers connecting to this phone, not every device visible
-// on the network. If discovery is ambiguous, let the user choose in Scan.
-fn connect_endpoint_for_host(output: &str, host: IpAddr) -> Option<SocketAddr> {
-    let mut endpoints = services(output)
-        .filter(|(_, kind, address)| *kind == "connect" && address.ip() == host)
-        .map(|(_, _, address)| address);
-    let first = endpoints.next()?;
-    endpoints.all(|other| other == first).then_some(first)
+    let mut candidates = services(out)
+        .filter(|(name, kind, addr)| {
+            *kind == "pairing"
+                && addr.port() != 0
+                && service_instance(name, TLS_PAIRING).eq_ignore_ascii_case(service)
+        })
+        .map(|(_, _, addr)| addr);
+    let first = candidates.next()?;
+    candidates.all(|addr| addr == first).then_some(first)
 }
 
-async fn connect_paired_host(s: AppState, host: IpAddr) {
-    let _ = tokio::time::timeout(Duration::from_secs(12), async {
-        for _ in 0..4 {
-            if let Ok(out) = run(&s, &["mdns", "services"]).await {
-                if let Some(endpoint) = connect_endpoint_for_host(&out, host) {
-                    let address = endpoint.to_string();
-                    if run(&s, &["connect", &address]).await.is_ok_and(|reply| {
-                        reply.starts_with("connected to ")
-                            || reply.starts_with("already connected to ")
-                    }) {
-                        s.log("Connected to the newly paired device.");
-                        return;
+fn paired_guid(output: &str) -> Option<&str> {
+    output.lines().find_map(|line| {
+        let (_, tail) = line
+            .trim()
+            .strip_prefix("Successfully paired to ")?
+            .split_once(" [guid=")?;
+        let guid = tail.strip_suffix(']')?;
+        valid_instance(guid).then_some(guid)
+    })
+}
+
+fn valid_instance(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 63
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn service_instance<'a>(name: &'a str, suffix: &str) -> &'a str {
+    let name = name.trim_end_matches('.');
+    let name = name.strip_suffix(".local").unwrap_or(name);
+    name.strip_suffix(suffix).unwrap_or(name)
+}
+
+const TLS_CONNECT: &str = "._adb-tls-connect._tcp";
+const TLS_PAIRING: &str = "._adb-tls-pairing._tcp";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(18);
+
+fn tls_device_instance(serial: &str) -> Option<&str> {
+    let serial = serial.trim_end_matches('.');
+    let serial = serial.strip_suffix(".local").unwrap_or(serial);
+    serial.strip_suffix(TLS_CONNECT)
+}
+
+fn connect_endpoint(output: &str, peer: SocketAddr, guid: &str) -> Option<SocketAddr> {
+    let mut matches = services(output)
+        .filter(|(name, kind, addr)| {
+            *kind == "connect"
+                && addr.ip() == peer.ip()
+                && addr.port() != 0
+                && addr.port() != peer.port()
+                && service_instance(name, TLS_CONNECT).eq_ignore_ascii_case(guid)
+        })
+        .map(|(_, _, addr)| addr);
+    let first = matches.next()?;
+    // Duplicate rows for the same endpoint are fine; conflicting ports aren't.
+    matches.all(|addr| addr == first).then_some(first)
+}
+
+fn connected_device(output: &str, guid: &str, endpoint: Option<SocketAddr>) -> Option<String> {
+    parse_devices(output).into_iter().find_map(|device| {
+        let id = device["id"].as_str()?;
+        (device["status"] == "device"
+            && (tls_device_instance(id)
+                .is_some_and(|instance| instance.eq_ignore_ascii_case(guid))
+                || endpoint.is_some_and(|addr| id.parse::<SocketAddr>().ok() == Some(addr))))
+        .then(|| id.to_owned())
+    })
+}
+
+async fn qr_is_connecting(s: &AppState, id: Option<&str>) -> bool {
+    match id {
+        Some(id) => s
+            .devices
+            .qr
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|v| v.id == id && v.status == "connecting"),
+        None => true,
+    }
+}
+
+async fn wait_for_connection(
+    s: &AppState,
+    id: Option<&str>,
+    peer: SocketAddr,
+    guid: &str,
+) -> Option<String> {
+    tokio::time::timeout(CONNECT_TIMEOUT, async {
+        let mut last_try = None;
+        while qr_is_connecting(s, id).await {
+            // ADB itself can auto-connect before its service appears in mdns services.
+            let list = run(s, &["devices", "-l"]).await.unwrap_or_default();
+            if let Some(device) = connected_device(&list, guid, None) {
+                return Some(device);
+            }
+            if let Ok(out) = run(s, &["mdns", "services"]).await {
+                if let Some(addr) = connect_endpoint(&out, peer, guid) {
+                    if let Some(device) = connected_device(&list, guid, Some(addr)) {
+                        return Some(device);
+                    }
+                    if last_try.is_none_or(
+                        |(previous, instant): (SocketAddr, tokio::time::Instant)| {
+                            previous != addr || instant.elapsed() >= Duration::from_secs(3)
+                        },
+                    ) && qr_is_connecting(s, id).await
+                    {
+                        last_try = Some((addr, tokio::time::Instant::now()));
+                        let _ = run(s, &["connect", &addr.to_string()]).await;
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            tokio::time::sleep(Duration::from_millis(750)).await;
         }
+        None
     })
-    .await;
+    .await
+    .ok()
+    .flatten()
 }
+
+const PAIRED_FALLBACK: &str = "Your phone is paired, but Flect couldn't confirm the connection. Keep Wireless debugging on, then enter the IP address and port from the main Wireless debugging screen in Connect. Don't use the pairing-code port.";
 
 async fn qr_poll(s: AppState, id: String, service: String, password: String) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
@@ -367,36 +452,59 @@ async fn qr_poll(s: AppState, id: String, service: String, password: String) {
         }
         if let Ok(out) = run(&s, &["mdns", "services"]).await {
             if let Some(peer) = qr_endpoint(&out, &service) {
-                let host = peer.ip();
-                let peer = peer.to_string();
+                let peer_addr = peer.to_string();
                 {
                     let mut q = s.devices.qr.lock().await;
                     let Some(v) = q.as_mut().filter(|v| v.id == id && v.status == "waiting") else {
                         return;
                     };
-                    v.endpoint = Some(peer.clone());
                     v.status = "pairing";
                     v.message = "Phone found, completing pairing…".into();
                 }
-                let result = pair_device(&s, &peer, &password).await;
+                let result = pair_device(&s, &peer_addr, &password).await;
+                let guid = {
+                    let mut q = s.devices.qr.lock().await;
+                    let Some(v) = q.as_mut().filter(|v| v.id == id && v.status == "pairing") else {
+                        return;
+                    };
+                    match result {
+                        Ok(msg) => match paired_guid(&msg) {
+                            Some(guid) => {
+                                v.status = "connecting";
+                                v.message =
+                                    "Phone paired. Waiting for its wireless connection…".into();
+                                guid.to_owned()
+                            }
+                            None => {
+                                v.status = "paired_not_connected";
+                                v.message = PAIRED_FALLBACK.into();
+                                return;
+                            }
+                        },
+                        Err(msg) => {
+                            v.status = "failed";
+                            v.message = msg;
+                            return;
+                        }
+                    }
+                };
+                let connected = wait_for_connection(&s, Some(&id), peer, &guid).await;
                 if let Some(v) = s
                     .devices
                     .qr
                     .lock()
                     .await
                     .as_mut()
-                    .filter(|v| v.id == id && v.status == "pairing")
+                    .filter(|v| v.id == id && v.status == "connecting")
                 {
-                    match result {
-                        Ok(msg) => {
-                            v.status = "paired";
-                            v.message = msg;
-                            tokio::spawn(connect_paired_host(s.clone(), host));
-                        }
-                        Err(msg) => {
-                            v.status = "failed";
-                            v.message = msg;
-                        }
+                    if let Some(device_id) = connected {
+                        v.device_id = Some(device_id);
+                        v.status = "connected";
+                        v.message =
+                            "Phone paired and connected. You can now start mirroring.".into();
+                    } else {
+                        v.status = "paired_not_connected";
+                        v.message = PAIRED_FALLBACK.into();
                     }
                 }
                 return;
@@ -418,7 +526,7 @@ async fn qr_status(State(s): State<AppState>, Query(r): Query<SessionRequest>) -
 async fn qr_cancel(State(s): State<AppState>, Json(r): Json<SessionRequest>) -> Response {
     if let Some(v) = s.devices.qr.lock().await.as_mut().filter(|v| {
         r.id.as_deref().is_none_or(|id| id == v.id.as_str())
-            && matches!(v.status, "waiting" | "pairing")
+            && matches!(v.status, "waiting" | "pairing" | "connecting")
     }) {
         v.status = "cancelled";
         v.message = "QR pairing cancelled.".into();
@@ -468,6 +576,52 @@ mod tests {
         assert!(pair_confirmed("Successfully paired to 192.168.1.2:30301"));
         assert!(!pair_confirmed("Failed to pair: wrong code"));
         assert!(!pair_confirmed("device not paired"));
+    }
+
+    #[test]
+    fn matches_guid_on_pairing_host_but_never_the_pairing_port() {
+        let peer = "192.168.1.4:37119".parse().unwrap();
+        let guid =
+            paired_guid("Successfully paired to 192.168.1.4:37119 [guid=adb-ABC-xyz]").unwrap();
+        let matching =
+            "adb-ABC-xyz._adb-tls-connect._tcp.local. _adb-tls-connect._tcp. 192.168.1.4:43219";
+        let noise = "adb-other _adb-tls-connect._tcp. 192.168.1.4:43220\nadb-ABC-xyz _adb-tls-connect._tcp. 192.168.1.11:43219\nadb-ABC-xyz _adb-tls-connect._tcp. 192.168.1.4:37119\nadb-ABC-xyz _adb-tls-pairing._tcp. 192.168.1.4:37120";
+        assert_eq!(connect_endpoint(noise, peer, guid), None);
+        assert_eq!(
+            connect_endpoint(&format!("{noise}\n{matching}\n{matching}"), peer, guid),
+            "192.168.1.4:43219".parse().ok()
+        );
+        assert_eq!(
+            connect_endpoint(
+                &format!("{matching}\nadb-ABC-xyz _adb-tls-connect._tcp. 192.168.1.4:43220"),
+                peer,
+                guid
+            ),
+            None
+        );
+        assert!(paired_guid("Successfully paired to 192.168.1.4:37119").is_none());
+        assert!(!pair_confirmed(
+            "Failed: Successfully paired but server returned unknown response=1"
+        ));
+    }
+
+    #[test]
+    fn accepts_adb_native_autoconnection_without_reconnecting() {
+        let serial = "adb-ABC-xyz._adb-tls-connect._tcp.";
+        let list = format!("List of devices attached\nOTHER device\n{serial} device model:Pixel\n");
+        assert_eq!(
+            connected_device(&list, "adb-ABC-xyz", None).as_deref(),
+            Some(serial)
+        );
+        assert_eq!(connected_device(&list, "adb-not-this-one", None), None);
+        assert_eq!(
+            connected_device(
+                &list.replace(&format!("{serial} device"), &format!("{serial} offline")),
+                "adb-ABC-xyz",
+                None
+            ),
+            None
+        );
     }
 
     #[test]
