@@ -31,6 +31,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const connectIp = document.getElementById('connectIp');
   const connectPort = document.getElementById('connectPort');
   const btnConnectModern = document.getElementById('btnConnectModern');
+  const step4ConnectionStatus = document.getElementById('step4ConnectionStatus');
+  const btnStep4Mirror = document.getElementById('btnStep4Mirror');
   const legacyIp = document.getElementById('legacyIp');
   const legacyPort = document.getElementById('legacyPort');
   const btnConnectLegacy = document.getElementById('btnConnectLegacy');
@@ -92,6 +94,8 @@ document.addEventListener('DOMContentLoaded', () => {
   let previewAutoAttemptedId = null;
   let previewObjectUrl = null;
   let qrPairingSessionId = null;
+  let step4DeviceId = null;
+  let mirrorStartPending = false;
   let qrPairingPollTimer = null;
   let stream = null;
   let turningOff = false;
@@ -255,7 +259,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } else {
         setIndicatorState(statusMirroring, 'inactive', 'Inactive');
-        btnStartMirroring.disabled = false;
+        btnStartMirroring.disabled = mirrorStartPending || liveUpdateInProgress;
         btnStopMirroring.classList.add('hidden');
         btnStopRecording.classList.add('hidden');
         mirrorControlPanel.classList.remove('mirroring-active');
@@ -284,6 +288,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function renderDevicesList(devices) {
+    updateStep4Mirroring();
     devicesCount.innerText = `${devices.length} Active`;
 
     if (devices.length === 0) {
@@ -859,6 +864,44 @@ document.addEventListener('DOMContentLoaded', () => {
     qrPairingPollTimer = null;
   }
 
+  function updateStep4Mirroring() {
+    const device = step4DeviceId && appState.devices.find(item => item.id === step4DeviceId && item.status === 'device');
+    btnStep4Mirror.classList.toggle('hidden', !device);
+    btnStep4Mirror.disabled = !device || turningOff || mirrorStartPending || liveUpdateInProgress || appState.mirroringActive;
+    if (step4DeviceId) {
+      step4ConnectionStatus.textContent = device
+        ? appState.mirroringActive
+          ? 'Mirroring is running. Stop it before starting another session.'
+          : `${device.name || 'Phone'} connected. You can start mirroring here or adjust the settings first.`
+        : 'This phone is no longer ready. Reconnect it to start mirroring.';
+    }
+  }
+
+  function selectStep4Device(deviceId) {
+    step4DeviceId = deviceId;
+    if (!appState.mirroringActive && appState.devices.some(item => item.id === deviceId && item.status === 'device')) {
+      appState.selectedDeviceId = deviceId;
+      renderDevicesList(appState.devices);
+    } else {
+      updateStep4Mirroring();
+    }
+  }
+
+  function offerStep4Port(pairedIp) {
+    if (!pairedIp) return;
+    step4DeviceId = null;
+    updateStep4Mirroring();
+    const active = document.activeElement;
+    // Never reuse a port from an earlier connection or from the QR pairing dialog.
+    // Keep a value only if the user is already typing it for this same phone.
+    if (active !== connectPort || connectIp.value !== pairedIp) connectPort.value = '';
+    connectIp.value = pairedIp;
+    step4ConnectionStatus.textContent = 'IP filled in. Enter the port shown on the main Wireless debugging screen.';
+    if (active === document.body || active === btnQrPair || qrPairingPanel.contains(active)) {
+      connectPort.focus();
+    }
+  }
+
   function renderQrPairingSession(session) {
     const connected = session.status === 'connected';
     // The legacy Node server confirms pairing separately from connection.
@@ -870,6 +913,7 @@ document.addEventListener('DOMContentLoaded', () => {
     qrPairingPanel.classList.toggle('is-success', connected);
     qrPairingPanel.classList.toggle('is-error', ['failed', 'expired'].includes(session.status));
 
+    qrPairingImage.parentElement.classList.toggle('hidden', connected || pairedOnly || session.status === 'connecting');
     if (session.status === 'connecting') {
       btnQrPair.innerText = 'Connecting to Your Phone…';
     }
@@ -882,14 +926,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (connected) {
       showToast(message, 'success', { title: 'Phone Connected', duration: 6500 });
       refreshStatus().then(() => {
-        if (qrPairingSessionId === session.id && !appState.mirroringActive
-            && appState.devices.some(device => device.id === session.deviceId && device.status === 'device')) {
-          appState.selectedDeviceId = session.deviceId;
-          renderDevicesList(appState.devices);
+        if (!turningOff && qrPairingSessionId === session.id && session.deviceId) {
+          selectStep4Device(session.deviceId);
         }
       });
     } else if (pairedOnly) {
-      showToast(message, 'info', { title: 'Paired, Connection Not Confirmed', duration: 9000 });
+      offerStep4Port(session.pairedIp);
+      showToast(message, 'info', { title: session.pairedIp ? 'Paired. Enter the port in Step 4' : 'Paired, Connection Not Confirmed', duration: 9000 });
       refreshStatus();
     } else if (['failed', 'expired'].includes(session.status)) {
       showToast(session.message, 'error', { title: 'QR Pairing Failed', duration: 7000 });
@@ -929,6 +972,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not start QR pairing.');
 
       qrPairingSessionId = data.session.id;
+      step4DeviceId = null;
+      step4ConnectionStatus.textContent = '';
+      updateStep4Mirroring();
       qrPairingImage.src = data.session.qrDataUrl;
       qrPairingPanel.classList.remove('hidden');
       btnQrCancel.classList.remove('hidden');
@@ -1010,7 +1056,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  async function connectDevice(ip, port) {
+  async function connectDevice(ip, port, fromStep4 = false) {
     if (!ip || !port) {
       showToast('Please specify the Connection IP and Port.', 'warning');
       return;
@@ -1027,28 +1073,58 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
 
       if (data.success) {
-        addTerminalLog(`Connected to ${ip}:${port}`, 'success');
-
-        // Refresh statuses before saving recents so we can capture resolved device name.
+        // Use the launcher’s canonical endpoint and confirm the specific phone is
+        // online. A reply from the connect command alone isn't enough to mirror.
+        const connectedId = data.deviceId || `${ip.includes(':') ? `[${ip}]` : ip}:${Number(port)}`;
         await refreshStatus();
-        const connectedId = `${ip}:${port}`;
-        const connectedDevice = appState.devices.find(d => d.id === connectedId);
-
-        // Save to Recents
+        let connectedDevice = appState.devices.find(d => d.id === connectedId && d.status === 'device');
+        if (fromStep4 && !connectedDevice) {
+          await new Promise(resolve => setTimeout(resolve, 750));
+          await refreshStatus();
+          connectedDevice = appState.devices.find(d => d.id === connectedId && d.status === 'device');
+        }
+        if (fromStep4 && (!connectedDevice || turningOff)) {
+          if (!turningOff) step4ConnectionStatus.textContent = 'The phone is not ready yet. Unlock it, accept any prompt, then try connecting again.';
+          return;
+        }
+        if (fromStep4) selectStep4Device(connectedId);
+        addTerminalLog(`Connected to ${connectedId}.`, 'success');
         saveRecentDevice(ip, port, connectedDevice?.name || null);
-        showToast(`Connected to ${connectedDevice?.name || `${ip}:${port}`}.`, 'success', { title: 'Device Connected' });
+        showToast(`Connected to ${connectedDevice?.name || connectedId}.`, 'success', { title: 'Device Connected' });
       } else {
         addTerminalLog(`Connection failed: ${data.error}`, 'error');
+        if (fromStep4) step4ConnectionStatus.textContent = 'Could not connect. Check the port on the main Wireless debugging screen and try again.';
         showToast(data.error || 'Could not connect to the device.', 'error', { title: 'Connection Failed' });
       }
     } catch (e) {
       addTerminalLog(`Connect Error: ${e.message}`, 'error');
+      if (fromStep4) step4ConnectionStatus.textContent = 'Could not reach the connection service. Check that Flect is still running and try again.';
       showToast(e.message, 'error', { title: 'Connection Error' });
     }
   }
 
-  btnConnectModern.addEventListener('click', () => {
-    connectDevice(connectIp.value.trim(), connectPort.value.trim());
+  btnConnectModern.addEventListener('click', async () => {
+    if (btnConnectModern.disabled || turningOff) return;
+    const ip = connectIp.value.trim();
+    const port = connectPort.value.trim();
+    if (!ip || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+      step4ConnectionStatus.textContent = 'Enter the phone’s connection IP and a valid port from the main Wireless debugging screen.';
+      (ip ? connectPort : connectIp).focus();
+      return;
+    }
+    btnConnectModern.disabled = true;
+    step4DeviceId = null;
+    updateStep4Mirroring();
+    step4ConnectionStatus.textContent = 'Connecting to your phone…';
+    try {
+      await connectDevice(ip, port, true);
+    } finally {
+      btnConnectModern.disabled = false;
+    }
+  });
+
+  connectPort.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) btnConnectModern.click();
   });
 
   btnConnectLegacy.addEventListener('click', () => {
@@ -1081,16 +1157,20 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // 8. MIRRORING CONTROLS HANDLERS
-  btnStartMirroring.addEventListener('click', async () => {
-    if (!appState.selectedDeviceId) {
-      showToast('Select a device from the connected list first.', 'warning');
+  async function startMirroring(deviceId) {
+    if (turningOff || mirrorStartPending || liveUpdateInProgress || appState.mirroringActive) return;
+    if (!appState.devices.some(device => device.id === deviceId && device.status === 'device')) {
+      showToast('Connect a phone before you start mirroring.', 'warning');
       return;
     }
+    mirrorStartPending = true;
+    btnStartMirroring.disabled = true;
+    appState.selectedDeviceId = deviceId;
+    renderDevicesList(appState.devices);
     const settings = collectMirroringSettings(false);
 
     try {
-      addTerminalLog(`Starting screen mirroring on ${appState.selectedDeviceId}...`, 'system');
-      btnStartMirroring.disabled = true;
+      addTerminalLog(`Starting screen mirroring on ${deviceId}...`, 'system');
 
       const res = await fetch('/api/start-scrcpy', {
         method: 'POST',
@@ -1101,16 +1181,22 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!data.success) {
         addTerminalLog(`Start mirroring failed: ${data.error}`, 'error');
         showToast(data.error || 'Could not start mirroring.', 'error', { title: 'Mirroring Failed' });
-        btnStartMirroring.disabled = false;
       } else {
-        showToast(`Mirroring ${getDeviceDisplayNameById(appState.selectedDeviceId)}${settings.record ? ' (recording)' : ''}.`, 'success', { title: 'Mirroring Started' });
+        showToast(`Mirroring ${getDeviceDisplayNameById(deviceId)}${settings.record ? ' (recording)' : ''}.`, 'success', { title: 'Mirroring Started' });
+        await refreshStatus();
       }
     } catch (e) {
       addTerminalLog(`Start Mirroring Error: ${e.message}`, 'error');
       showToast(e.message, 'error', { title: 'Mirroring Error' });
-      btnStartMirroring.disabled = false;
+    } finally {
+      mirrorStartPending = false;
+      btnStartMirroring.disabled = appState.mirroringActive;
+      updateStep4Mirroring();
     }
-  });
+  }
+
+  btnStartMirroring.addEventListener('click', () => startMirroring(appState.selectedDeviceId));
+  btnStep4Mirror.addEventListener('click', () => startMirroring(step4DeviceId));
 
   btnStopMirroring.addEventListener('click', async () => {
     try {

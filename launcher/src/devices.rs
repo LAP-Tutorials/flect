@@ -30,10 +30,11 @@ struct Session {
     image: String,
     started: u64,
     device_id: Option<String>,
+    paired_ip: Option<IpAddr>,
 }
 impl Session {
     fn value(&self, include_image: bool) -> Value {
-        let mut v = json!({"id":self.id,"status":self.status,"message":self.message,"startedAt":self.started,"expiresAt":self.started+120000,"deviceId":self.device_id});
+        let mut v = json!({"id":self.id,"status":self.status,"message":self.message,"startedAt":self.started,"expiresAt":self.started+120000,"deviceId":self.device_id,"pairedIp":self.paired_ip});
         if include_image {
             v["qrDataUrl"] = json!(self.image);
         }
@@ -125,7 +126,9 @@ async fn connect(State(s): State<AppState>, Json(r): Json<Endpoint>) -> Response
         return fail(StatusCode::BAD_REQUEST, "Valid IP and port required.");
     };
     match run(&s, &["connect", &host]).await {
-        Ok(t) if t.starts_with("connected to ") || t.starts_with("already connected to ") => ok(t),
+        Ok(t) if t.starts_with("connected to ") || t.starts_with("already connected to ") => {
+            Json(json!({"success":true,"message":t,"deviceId":host})).into_response()
+        }
         _ => fail(
             StatusCode::BAD_GATEWAY,
             "ADB could not connect to the selected device.",
@@ -303,6 +306,7 @@ async fn qr_start(State(s): State<AppState>) -> Response {
         image,
         started: now(),
         device_id: None,
+        paired_ip: None,
     };
     let value = session.value(true);
     *s.devices.qr.lock().await = Some(session);
@@ -434,7 +438,7 @@ async fn wait_for_connection(
     .flatten()
 }
 
-const PAIRED_FALLBACK: &str = "Your phone is paired, but Flect couldn't confirm the connection. Keep Wireless debugging on, then enter the IP address and port from the main Wireless debugging screen in Connect. Don't use the pairing-code port.";
+const PAIRED_FALLBACK: &str = "Phone paired. In Step 4, enter the port from IP address & Port on the main Wireless debugging screen, then click Connect Wirelessly. Don't use the pairing-code port.";
 
 async fn qr_poll(s: AppState, id: String, service: String, password: String) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
@@ -468,19 +472,22 @@ async fn qr_poll(s: AppState, id: String, service: String, password: String) {
                         return;
                     };
                     match result {
-                        Ok(msg) => match paired_guid(&msg) {
-                            Some(guid) => {
-                                v.status = "connecting";
-                                v.message =
-                                    "Phone paired. Waiting for its wireless connection…".into();
-                                guid.to_owned()
+                        Ok(msg) => {
+                            v.paired_ip = Some(peer.ip());
+                            match paired_guid(&msg) {
+                                Some(guid) => {
+                                    v.status = "connecting";
+                                    v.message =
+                                        "Phone paired. Waiting for its wireless connection…".into();
+                                    guid.to_owned()
+                                }
+                                None => {
+                                    v.status = "paired_not_connected";
+                                    v.message = PAIRED_FALLBACK.into();
+                                    return;
+                                }
                             }
-                            None => {
-                                v.status = "paired_not_connected";
-                                v.message = PAIRED_FALLBACK.into();
-                                return;
-                            }
-                        },
+                        }
                         Err(msg) => {
                             v.status = "failed";
                             v.message = msg;

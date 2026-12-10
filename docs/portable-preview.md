@@ -18,9 +18,11 @@ changes their performance.
 
 In Flect, choose **Pair with QR code**, then scan from **Wireless debugging**
 on the phone. Flect tries to connect automatically and selects the phone when
-it is ready. Select **Start Mirroring** to open the mirror. If Flect can pair
-but not connect, use the IP address and port on the phone's main **Wireless
-debugging** screen in Flect's Connect fields, not the temporary pairing port.
+it is ready. Select **Start Mirroring** in Step 4 to open the mirror, or use
+the existing settings first. If Flect can pair but not connect, it fills the
+phone's IP in Step 4. Enter only the port from **IP address & Port** on the
+phone's main **Wireless debugging** screen, not the temporary pairing port.
+Click **Connect Wirelessly**, then **Start Mirroring**.
 
 ## Try both versions
 
