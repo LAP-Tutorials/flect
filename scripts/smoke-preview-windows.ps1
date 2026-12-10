@@ -113,6 +113,25 @@ function Test-Dashboard
     }
 }
 
+# Query Windows Installer instead of assuming the registration lives in one
+# specific registry hive/view on both x64 and ARM64.
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using System.Text;
+public static class FlectMsi {
+    [DllImport("msi.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+    public static extern uint MsiGetProductInfoW(string product, string property, StringBuilder value, ref uint size);
+}
+'@
+function Get-InstalledProductName([string]$ProductCode) {
+    [uint32]$size = 512
+    $value = [Text.StringBuilder]::new([int]$size)
+    $code = [FlectMsi]::MsiGetProductInfoW($ProductCode, 'InstalledProductName', $value, [ref]$size)
+    if ($code -eq 1605) { return $null } # Product is not installed.
+    if ($code -ne 0) { throw "Windows Installer product lookup failed (error $code)." }
+    return $value.ToString()
+}
+
 function Invoke-Installer
 {
     param([string]$Operation, [string]$Label)
@@ -150,10 +169,14 @@ try {
     if (Test-Path -LiteralPath $oldShortcut) {
         throw 'The MSI created a legacy Flect Preview shortcut.'
     }
-    $arp = @(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.DisplayName -ceq 'Flect' -and $_.Publisher -eq 'L.A.P.' })
-    if ($arp.Count -ne 1) {
-        throw 'Expected exactly one Flect entry in Installed apps for the current user.'
+    $installLog = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'flect-msi-install.log') -Raw
+    if ($installLog -notmatch '(?im)^Property\([SC]\):\s*ProductCode\s*=\s*(\{[0-9A-F-]{36}\})') {
+        throw 'The installer log did not report a ProductCode.'
+    }
+    $productCode = $Matches[1]
+    $installedName = Get-InstalledProductName $productCode
+    if ($installedName -cne 'Flect') {
+        throw "Expected the installed app name to be Flect, found '$installedName'."
     }
     $app = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $installed 'flect-preview.exe'))
     if ($app.ProductName -cne 'Flect' -or $app.FileDescription -cne 'Flect') {
@@ -173,7 +196,7 @@ try {
 if ((Test-Path -LiteralPath (Join-Path $installed 'flect-preview.exe')) -or (Test-Path -LiteralPath $shortcut)) {
     throw 'The MSI uninstall did not remove the launcher and shortcut.'
 }
-if (Test-Path -LiteralPath $arp[0].PSPath) {
+if (Get-InstalledProductName $productCode) {
     throw 'The MSI uninstall left the Installed apps entry behind.'
 }
 if (-not (Test-Path -LiteralPath $sentinel -PathType Leaf)) {
