@@ -28,9 +28,13 @@ document.addEventListener('DOMContentLoaded', () => {
   const qrPairingPanel = document.getElementById('qrPairingPanel');
   const qrPairingImage = document.getElementById('qrPairingImage');
   const qrPairingStatus = document.getElementById('qrPairingStatus');
+  const btnQrContinue = document.getElementById('btnQrContinue');
+  const step4Connect = document.getElementById('step4Connect');
   const connectIp = document.getElementById('connectIp');
   const connectPort = document.getElementById('connectPort');
   const btnConnectModern = document.getElementById('btnConnectModern');
+  const step4ConnectionStatus = document.getElementById('step4ConnectionStatus');
+  const btnStep4Mirror = document.getElementById('btnStep4Mirror');
   const legacyIp = document.getElementById('legacyIp');
   const legacyPort = document.getElementById('legacyPort');
   const btnConnectLegacy = document.getElementById('btnConnectLegacy');
@@ -66,6 +70,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // DOM Elements - Actions & Logs
   const btnKillServer = document.getElementById('btnKillServer');
+  const btnTurnOff = document.getElementById('btnTurnOff');
+  const turnOffPanel = document.getElementById('flectTurnOffPanel');
+  const turnOffStatus = document.getElementById('flectTurnOffStatus');
   const btnRefreshStatus = document.getElementById('btnRefreshStatus');
   const btnClearLogs = document.getElementById('btnClearLogs');
   const terminalLogs = document.getElementById('terminalLogs');
@@ -89,7 +96,11 @@ document.addEventListener('DOMContentLoaded', () => {
   let previewAutoAttemptedId = null;
   let previewObjectUrl = null;
   let qrPairingSessionId = null;
+  let step4DeviceId = null;
+  let mirrorStartPending = false;
   let qrPairingPollTimer = null;
+  let stream = null;
+  let turningOff = false;
 
   // 0. TOAST NOTIFICATION SYSTEM
   const toastContainer = document.getElementById('toastContainer');
@@ -192,9 +203,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 4. FETCH STATUS & REFRESH UI
   async function refreshStatus() {
+    if (turningOff) return;
     try {
       const res = await fetch('/api/status');
+      if (!res.ok || turningOff) return;
       const status = await res.json();
+      if (turningOff) return;
+      if (btnTurnOff && status.canTurnOff) btnTurnOff.hidden = false;
 
       appState.scrcpyInstalled = status.scrcpyInstalled;
       appState.mirroringActive = status.mirroringActive;
@@ -246,7 +261,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } else {
         setIndicatorState(statusMirroring, 'inactive', 'Inactive');
-        btnStartMirroring.disabled = false;
+        btnStartMirroring.disabled = mirrorStartPending || liveUpdateInProgress;
         btnStopMirroring.classList.add('hidden');
         btnStopRecording.classList.add('hidden');
         mirrorControlPanel.classList.remove('mirroring-active');
@@ -269,7 +284,13 @@ document.addEventListener('DOMContentLoaded', () => {
     element.querySelector('.value').innerText = valueText;
   }
 
+  function escapeHtml(value) {
+    const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value ?? '').replace(/[&<>"']/g, ch => entities[ch]);
+  }
+
   function renderDevicesList(devices) {
+    updateStep4Mirroring();
     devicesCount.innerText = `${devices.length} Active`;
 
     if (devices.length === 0) {
@@ -299,12 +320,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const statusDetails = device.name ? `${device.status.toUpperCase()} • ${device.id}` : device.status.toUpperCase();
 
       listHtml += `
-        <div class="adb-device-item ${selectClass}" data-id="${device.id}">
+        <div class="adb-device-item ${selectClass}" data-id="${escapeHtml(device.id)}">
           <div class="device-left">
             <span class="device-icon">${device.id.includes('.') ? '📱' : '🔌'}</span>
             <div class="device-meta">
-              <span class="device-id">${displayName}</span>
-              <span class="device-status">${statusDetails}</span>
+              <span class="device-id">${escapeHtml(displayName)}</span>
+              <span class="device-status">${escapeHtml(statusDetails)}</span>
             </div>
           </div>
           <div class="device-right">
@@ -373,29 +394,29 @@ document.addEventListener('DOMContentLoaded', () => {
       const statusText = item.status === 'paired_connected'
         ? 'Ready (already paired)'
         : item.status === 'discovered_not_connected'
-          ? 'Found (auto-connecting)'
+          ? 'Found (select to connect)'
           : item.status === 'waiting_pairing_endpoint'
             ? 'Waiting for pairing endpoint'
             : 'Pairing required';
       const badge = item.status === 'paired_connected'
         ? '✅ Ready'
         : item.status === 'discovered_not_connected'
-          ? '🔄 Connecting'
+          ? '🔗 Connect'
           : item.status === 'waiting_pairing_endpoint'
             ? '⏳ Waiting'
             : '🔐 Pair';
 
       html += `
         <div class="recent-device-item discovery-item"
-             data-status="${item.status}"
-             data-name="${item.name || ''}"
-             data-connect-endpoint="${item.connectEndpoint || ''}"
-             data-pairing-endpoint="${item.pairingEndpoint || ''}"
-             data-host="${item.host || ''}">
+             data-status="${escapeHtml(item.status)}"
+             data-name="${escapeHtml(item.name)}"
+             data-connect-endpoint="${escapeHtml(item.connectEndpoint)}"
+             data-pairing-endpoint="${escapeHtml(item.pairingEndpoint)}"
+             data-host="${escapeHtml(item.host)}">
           <div class="recent-device-info">
-            <span class="recent-device-ip">${item.name}</span>
-            <span class="recent-device-date">${statusText} • ${endpoint}</span>
-            <span class="recent-device-date">${item.detail || ''}</span>
+            <span class="recent-device-ip">${escapeHtml(item.name)}</span>
+            <span class="recent-device-date">${statusText} • ${escapeHtml(endpoint)}</span>
+            <span class="recent-device-date">${escapeHtml(item.detail)}</span>
           </div>
           <div class="recent-device-actions">
             <span class="badge">${badge}</span>
@@ -543,7 +564,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 5. EVENT STREAM (SSE) CONNECTION
   function connectEventStream() {
+    if (turningOff) return;
     const eventSource = new EventSource('/api/events');
+    stream = eventSource;
 
     eventSource.addEventListener('log-history', (e) => {
       const data = JSON.parse(e.data);
@@ -599,7 +622,7 @@ document.addEventListener('DOMContentLoaded', () => {
       console.error('SSE Error:', err);
       eventSource.close();
       // Reconnect after 3 seconds
-      setTimeout(connectEventStream, 3000);
+      if (!turningOff) setTimeout(connectEventStream, 3000);
     };
   }
 
@@ -771,6 +794,47 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  btnTurnOff?.addEventListener('click', async () => {
+    if (turningOff) return;
+    if (appState.mirroringActive && !window.confirm(
+      appState.recordingActive
+        ? 'Stop mirroring, save the current recording, and turn off Flect?'
+        : 'Stop mirroring and turn off Flect?'
+    )) return;
+    turningOff = true;
+    btnTurnOff.disabled = true;
+    turnOffPanel.hidden = false;
+    turnOffStatus.textContent = 'Turning off Flect…';
+    try {
+      const response = await fetch('/api/shutdown', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'X-Flect-Shutdown': 'turn-off' }
+      });
+      const result = await response.json();
+      if (!response.ok || result.success !== true) {
+        throw new Error(result.error || 'Flect could not turn off.');
+      }
+      stream?.close();
+      clearInterval(refreshTimer);
+      clearTimeout(liveApplyTimer);
+      clearTimeout(qrPairingPollTimer);
+      document.querySelector('.dashboard-grid').hidden = true;
+      document.querySelector('.dashboard-grid').inert = true;
+      document.querySelector('.top-actions').inert = true;
+      document.getElementById('flectUpdatePanel').hidden = true;
+      turnOffStatus.textContent = 'Flect is off. You can close this tab. Relaunch Flect to use it again.';
+      turnOffStatus.focus();
+    } catch (error) {
+      turningOff = false;
+      btnTurnOff.disabled = false;
+      turnOffStatus.textContent = error instanceof TypeError
+        ? 'Flect did not confirm shutdown. Check its launcher window.'
+        : error.message;
+      if (!stream || stream.readyState === EventSource.CLOSED) connectEventStream();
+    }
+  });
+
   btnRefreshStatus.addEventListener('click', refreshStatus);
   btnPreview.addEventListener('click', () => capturePreview());
   btnDiscoveryScan.addEventListener('click', async () => {
@@ -802,41 +866,100 @@ document.addEventListener('DOMContentLoaded', () => {
     qrPairingPollTimer = null;
   }
 
-  function renderQrPairingSession(session) {
-    qrPairingStatus.innerText = session.message;
-    qrPairingPanel.classList.toggle('is-success', session.status === 'paired');
-    qrPairingPanel.classList.toggle('is-error', ['failed', 'expired'].includes(session.status));
+  function updateStep4Mirroring() {
+    const device = step4DeviceId && appState.devices.find(item => item.id === step4DeviceId && item.status === 'device');
+    btnStep4Mirror.classList.toggle('hidden', !device);
+    btnStep4Mirror.disabled = !device || turningOff || mirrorStartPending || liveUpdateInProgress || appState.mirroringActive;
+    if (step4DeviceId) {
+      step4ConnectionStatus.textContent = device
+        ? appState.mirroringActive
+          ? 'Mirroring is running. Stop it before starting another session.'
+          : `${device.name || 'Phone'} connected. You can start mirroring here or adjust the settings first.`
+        : 'This phone is no longer ready. Reconnect it to start mirroring.';
+    }
+  }
 
-    if (session.status === 'paired') {
-      stopQrPairingPoll();
-      btnQrPair.disabled = false;
-      btnQrPair.innerText = 'Generate Another QR Code';
-      btnQrCancel.classList.add('hidden');
-      showToast('Phone paired successfully. Flect is discovering its connection port.', 'success', { title: 'Device Paired', duration: 6500 });
-      refreshStatus();
-    } else if (['failed', 'expired', 'cancelled'].includes(session.status)) {
+  function selectStep4Device(deviceId) {
+    step4DeviceId = deviceId;
+    if (!appState.mirroringActive && appState.devices.some(item => item.id === deviceId && item.status === 'device')) {
+      appState.selectedDeviceId = deviceId;
+      renderDevicesList(appState.devices);
+    } else {
+      updateStep4Mirroring();
+    }
+  }
+
+  function goToStep4() {
+    const modernTab = document.querySelector('.tab-btn[data-tab="modern"]');
+    if (modernTab && !modernTab.classList.contains('active')) modernTab.click();
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    step4Connect.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'instant' : 'smooth' });
+    (connectIp.value ? connectPort : connectIp).focus({ preventScroll: true });
+  }
+
+  btnQrContinue.addEventListener('click', goToStep4);
+
+  function offerStep4Port(pairedIp) {
+    step4DeviceId = null;
+    updateStep4Mirroring();
+    // Never carry over a saved endpoint or use Android’s QR pairing port.
+    connectIp.value = pairedIp || '';
+    connectPort.value = '';
+    step4ConnectionStatus.textContent = pairedIp
+      ? 'IP filled in. Enter just the port shown on your phone.'
+      : 'Enter the IP and port shown on your phone.';
+    goToStep4();
+  }
+
+  function renderQrPairingSession(session) {
+    // Both launchers finish QR pairing before the user connects in Step 4.
+    const paired = ['paired', 'paired_not_connected'].includes(session.status);
+    const connected = session.status === 'connected'; // Older native launcher.
+    const message = paired
+      ? 'Phone paired. Use the port under IP address & Port on the main Wireless debugging screen.'
+      : session.message;
+    qrPairingStatus.innerText = message;
+    qrPairingPanel.classList.toggle('is-success', paired || connected);
+    qrPairingPanel.classList.toggle('is-error', ['failed', 'expired'].includes(session.status));
+    btnQrContinue.classList.toggle('hidden', !paired);
+
+    qrPairingImage.parentElement.classList.toggle('hidden', paired || connected || session.status === 'connecting');
+    if (paired || connected || ['failed', 'expired', 'cancelled'].includes(session.status)) {
       stopQrPairingPoll();
       btnQrPair.disabled = false;
       btnQrPair.innerText = 'Generate New Pairing QR Code';
       btnQrCancel.classList.add('hidden');
-      if (session.status !== 'cancelled') {
-        showToast(session.message, 'error', { title: 'QR Pairing Failed', duration: 7000 });
-      }
+    }
+    if (paired) {
+      showToast(message, 'success', { title: 'Phone Paired', duration: 6500 });
+      offerStep4Port(session.pairedIp);
+    } else if (connected) {
+      showToast(message, 'success', { title: 'Phone Connected', duration: 6500 });
+      refreshStatus().then(() => {
+        if (!turningOff && qrPairingSessionId === session.id && session.deviceId) {
+          selectStep4Device(session.deviceId);
+        }
+      });
+    } else if (['failed', 'expired'].includes(session.status)) {
+      showToast(session.message, 'error', { title: 'QR Pairing Failed', duration: 7000 });
     }
   }
 
   async function pollQrPairingStatus() {
-    if (!qrPairingSessionId) return;
+    const id = qrPairingSessionId;
+    if (!id || turningOff) return;
     try {
-      const res = await fetch(`/api/pair/qr/status?id=${encodeURIComponent(qrPairingSessionId)}`);
+      const res = await fetch(`/api/pair/qr/status?id=${encodeURIComponent(id)}`);
       const data = await res.json();
+      if (qrPairingSessionId !== id || turningOff) return;
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not read QR pairing status.');
       if (data.session.id !== qrPairingSessionId) return;
       renderQrPairingSession(data.session);
-      if (['waiting', 'pairing'].includes(data.session.status)) {
+      if (['waiting', 'pairing', 'connecting'].includes(data.session.status)) {
         qrPairingPollTimer = setTimeout(pollQrPairingStatus, 1200);
       }
     } catch (error) {
+      if (qrPairingSessionId !== id || turningOff) return;
       stopQrPairingPoll();
       btnQrPair.disabled = false;
       btnQrPair.innerText = 'Generate New Pairing QR Code';
@@ -852,12 +975,16 @@ document.addEventListener('DOMContentLoaded', () => {
     btnQrPair.disabled = true;
     btnQrPair.innerText = 'Generating...';
     qrPairingPanel.classList.remove('is-success', 'is-error');
+    btnQrContinue.classList.add('hidden');
     try {
       const res = await fetch('/api/pair/qr/start', { method: 'POST' });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'Could not start QR pairing.');
 
       qrPairingSessionId = data.session.id;
+      step4DeviceId = null;
+      step4ConnectionStatus.textContent = '';
+      updateStep4Mirroring();
       qrPairingImage.src = data.session.qrDataUrl;
       qrPairingPanel.classList.remove('hidden');
       btnQrCancel.classList.remove('hidden');
@@ -915,11 +1042,13 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
 
       if (data.success) {
-        addTerminalLog(`Pairing completed: ${data.message}`, 'success');
-        showToast('Paired! Now check your phone for the connection IP/Port, then click Connect.', 'success', { title: 'Device Paired', duration: 6500 });
-
-        // Auto-fill connection IP as it's usually the same as the pairing IP
-        connectIp.value = ip;
+        const message = 'Phone paired. If it does not appear under Connected Devices, use the port on the main Wireless debugging screen.';
+        addTerminalLog(message, 'success');
+        showToast(message, 'success', { title: 'Phone Paired', duration: 6500 });
+        // The pairing port is not the connection port.
+        if (!connectIp.value) connectIp.value = ip;
+        pairCode.value = '';
+        refreshStatus();
       } else {
         addTerminalLog(`Pairing failed: ${data.error}`, 'error');
         showToast(data.error || 'Pairing failed. Check the IP, Port, and Pairing Code.', 'error', { title: 'Pairing Failed' });
@@ -937,7 +1066,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  async function connectDevice(ip, port) {
+  async function connectDevice(ip, port, fromStep4 = false) {
     if (!ip || !port) {
       showToast('Please specify the Connection IP and Port.', 'warning');
       return;
@@ -954,28 +1083,60 @@ document.addEventListener('DOMContentLoaded', () => {
       const data = await res.json();
 
       if (data.success) {
-        addTerminalLog(`Connected to ${ip}:${port}`, 'success');
-
-        // Refresh statuses before saving recents so we can capture resolved device name.
+        // Use the launcher’s canonical endpoint and confirm the specific phone is
+        // online. A reply from the connect command alone isn't enough to mirror.
+        const connectedId = data.deviceId || `${ip.includes(':') ? `[${ip}]` : ip}:${Number(port)}`;
         await refreshStatus();
-        const connectedId = `${ip}:${port}`;
-        const connectedDevice = appState.devices.find(d => d.id === connectedId);
-
-        // Save to Recents
+        let connectedDevice = appState.devices.find(d => d.id === connectedId && d.status === 'device');
+        if (fromStep4 && !connectedDevice) {
+          await new Promise(resolve => setTimeout(resolve, 750));
+          await refreshStatus();
+          connectedDevice = appState.devices.find(d => d.id === connectedId && d.status === 'device');
+        }
+        if (fromStep4 && (!connectedDevice || turningOff)) {
+          if (!turningOff) step4ConnectionStatus.textContent = 'The phone is not ready yet. Unlock it, accept any prompt, then try connecting again.';
+          return;
+        }
+        if (fromStep4) selectStep4Device(connectedId);
+        addTerminalLog(`Connected to ${connectedId}.`, 'success');
         saveRecentDevice(ip, port, connectedDevice?.name || null);
-        showToast(`Connected to ${connectedDevice?.name || `${ip}:${port}`}.`, 'success', { title: 'Device Connected' });
+        showToast(`Connected to ${connectedDevice?.name || connectedId}.`, 'success', { title: 'Device Connected' });
       } else {
         addTerminalLog(`Connection failed: ${data.error}`, 'error');
+        if (fromStep4) step4ConnectionStatus.textContent = 'Could not connect. Check the port on the main Wireless debugging screen and try again.';
         showToast(data.error || 'Could not connect to the device.', 'error', { title: 'Connection Failed' });
       }
     } catch (e) {
       addTerminalLog(`Connect Error: ${e.message}`, 'error');
+      if (fromStep4) step4ConnectionStatus.textContent = 'Could not reach the connection service. Check that Flect is still running and try again.';
       showToast(e.message, 'error', { title: 'Connection Error' });
     }
   }
 
-  btnConnectModern.addEventListener('click', () => {
-    connectDevice(connectIp.value.trim(), connectPort.value.trim());
+  btnConnectModern.addEventListener('click', async () => {
+    if (btnConnectModern.disabled || turningOff) return;
+    const ip = connectIp.value.trim();
+    const port = connectPort.value.trim();
+    if (!ip || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+      step4ConnectionStatus.textContent = ip
+        ? 'Enter a valid connection port (1–65535) from the main Wireless debugging screen.'
+        : 'Enter the phone’s IP and port from the main Wireless debugging screen.';
+      (ip ? connectPort : connectIp).focus();
+      return;
+    }
+    btnConnectModern.disabled = true;
+    step4DeviceId = null;
+    updateStep4Mirroring();
+    step4ConnectionStatus.textContent = 'Connecting to your phone…';
+    try {
+      await connectDevice(ip, port, true);
+    } finally {
+      btnConnectModern.disabled = false;
+    }
+  });
+
+  connectPort.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing) btnConnectModern.click();
   });
 
   btnConnectLegacy.addEventListener('click', () => {
@@ -1008,16 +1169,20 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // 8. MIRRORING CONTROLS HANDLERS
-  btnStartMirroring.addEventListener('click', async () => {
-    if (!appState.selectedDeviceId) {
-      showToast('Select a device from the connected list first.', 'warning');
+  async function startMirroring(deviceId) {
+    if (turningOff || mirrorStartPending || liveUpdateInProgress || appState.mirroringActive) return;
+    if (!appState.devices.some(device => device.id === deviceId && device.status === 'device')) {
+      showToast('Connect a phone before you start mirroring.', 'warning');
       return;
     }
+    mirrorStartPending = true;
+    btnStartMirroring.disabled = true;
+    appState.selectedDeviceId = deviceId;
+    renderDevicesList(appState.devices);
     const settings = collectMirroringSettings(false);
 
     try {
-      addTerminalLog(`Starting screen mirroring on ${appState.selectedDeviceId}...`, 'system');
-      btnStartMirroring.disabled = true;
+      addTerminalLog(`Starting screen mirroring on ${deviceId}...`, 'system');
 
       const res = await fetch('/api/start-scrcpy', {
         method: 'POST',
@@ -1028,16 +1193,22 @@ document.addEventListener('DOMContentLoaded', () => {
       if (!data.success) {
         addTerminalLog(`Start mirroring failed: ${data.error}`, 'error');
         showToast(data.error || 'Could not start mirroring.', 'error', { title: 'Mirroring Failed' });
-        btnStartMirroring.disabled = false;
       } else {
-        showToast(`Mirroring ${getDeviceDisplayNameById(appState.selectedDeviceId)}${settings.record ? ' (recording)' : ''}.`, 'success', { title: 'Mirroring Started' });
+        showToast(`Mirroring ${getDeviceDisplayNameById(deviceId)}${settings.record ? ' (recording)' : ''}.`, 'success', { title: 'Mirroring Started' });
+        await refreshStatus();
       }
     } catch (e) {
       addTerminalLog(`Start Mirroring Error: ${e.message}`, 'error');
       showToast(e.message, 'error', { title: 'Mirroring Error' });
-      btnStartMirroring.disabled = false;
+    } finally {
+      mirrorStartPending = false;
+      btnStartMirroring.disabled = appState.mirroringActive;
+      updateStep4Mirroring();
     }
-  });
+  }
+
+  btnStartMirroring.addEventListener('click', () => startMirroring(appState.selectedDeviceId));
+  btnStep4Mirror.addEventListener('click', () => startMirroring(step4DeviceId));
 
   btnStopMirroring.addEventListener('click', async () => {
     try {
@@ -1156,12 +1327,12 @@ document.addEventListener('DOMContentLoaded', () => {
       html += `
         <div class="recent-device-item">
           <div class="recent-device-info">
-            <span class="recent-device-ip">${title}</span>
-            <span class="recent-device-date">Last connected: ${dev.date} • ${endpoint}</span>
+            <span class="recent-device-ip">${escapeHtml(title)}</span>
+            <span class="recent-device-date">Last connected: ${escapeHtml(dev.date)} • ${escapeHtml(endpoint)}</span>
           </div>
           <div class="recent-device-actions">
-            <button class="btn btn-outline btn-sm btn-quick-connect" data-ip="${dev.ip}" data-port="${dev.port}">Connect</button>
-            <button class="btn-icon btn-delete-recent" data-ip="${dev.ip}" data-port="${dev.port}" title="Remove Profile">
+            <button class="btn btn-outline btn-sm btn-quick-connect" data-ip="${escapeHtml(dev.ip)}" data-port="${escapeHtml(dev.port)}">Connect</button>
+            <button class="btn-icon btn-delete-recent" data-ip="${escapeHtml(dev.ip)}" data-port="${escapeHtml(dev.port)}" title="Remove Profile">
               <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
             </button>
           </div>
@@ -1208,5 +1379,92 @@ document.addEventListener('DOMContentLoaded', () => {
   // Periodically reconcile UI with real backend state. This catches cases where
   // a scrcpy session ends without an explicit event (window closed, crash) so a
   // phantom "mirroring"/"recording" indicator cannot linger on the dashboard.
-  setInterval(refreshStatus, 5000);
+  const refreshTimer = setInterval(refreshStatus, 5000);
+});
+
+document.addEventListener('DOMContentLoaded', () => {
+  const button = document.getElementById('flectCheckUpdate');
+  const install = document.getElementById('flectInstallUpdate');
+  const details = document.getElementById('flectUpdateDetails');
+  const panel = document.getElementById('flectUpdatePanel');
+  const status = document.getElementById('flectUpdateStatus');
+  const link = document.getElementById('flectReleaseLink');
+  if (!button || !install || !details || !panel || !status || !link) return;
+
+  const releases = 'https://github.com/LAP-Tutorials/flect/releases';
+  let operation = 'idle';
+
+  function showRelease(value) {
+    link.href = releases;
+    try {
+      const url = new URL(value);
+      if (url.origin === 'https://github.com' && !url.username && !url.password &&
+          /^\/LAP-Tutorials\/flect\/releases\/tag\/[^/]+$/.test(url.pathname)) {
+        link.href = url.origin + url.pathname;
+      }
+    } catch { /* Keep the official releases index if the tag URL is unavailable. */ }
+    link.hidden = false;
+  }
+
+  button.addEventListener('click', async () => {
+    if (operation !== 'idle') return;
+    operation = 'checking';
+    button.disabled = true;
+    button.setAttribute('aria-expanded', 'true');
+    panel.hidden = false;
+    status.textContent = 'Checking for updates…';
+    link.hidden = true;
+    details.hidden = true;
+    install.hidden = true;
+
+    try {
+      const response = await fetch('/api/update/check', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw new Error('Update check unavailable');
+      if (result.status === 'available') {
+        status.textContent = 'Version ' + result.latestVersion + ' is available. You’re running ' + result.currentVersion + '.';
+        showRelease(result.releaseUrl);
+        if (result.installAvailable === true && ['portable', 'installer'].includes(result.packageKind)) {
+          details.textContent = 'Stop mirroring before updating. Flect will close and reopen.' +
+            (result.packageKind === 'portable' ? ' The new portable version goes next to this one. Your old files stay in place.' : '');
+          details.hidden = false;
+          install.hidden = false;
+        }
+      } else if (result.status === 'current') {
+        status.textContent = 'You’re up to date with the latest stable release. Installed: ' + result.currentVersion + '.';
+      } else {
+        throw new Error('Unexpected update response');
+      }
+    } catch {
+      status.textContent = 'Couldn’t check for updates. Try again or check GitHub Releases.';
+      showRelease();
+    } finally {
+      operation = 'idle';
+      button.disabled = false;
+    }
+  });
+
+  install.addEventListener('click', async () => {
+    if (operation !== 'idle' || install.hidden) return;
+    operation = 'installing';
+    button.disabled = true;
+    install.disabled = true;
+    status.textContent = 'Downloading and verifying the update. This can take up to 90 seconds…';
+    try {
+      const response = await fetch('/api/update/install', { method: 'POST', cache: 'no-store', headers: { 'X-Flect-Update': 'install' } });
+      if (response.status !== 202) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(typeof result.error === 'string' && result.error.trim() ? result.error : 'Try again or open GitHub Releases.');
+      }
+      operation = 'applying';
+      status.textContent = 'Update verified. Applying it now; Flect will close and reopen.';
+      details.hidden = true;
+      install.hidden = true;
+    } catch (error) {
+      status.textContent = 'Couldn’t install the update. ' + (error instanceof TypeError ? 'Check whether Flect is still running, then try again.' : error.message);
+      operation = 'idle';
+      button.disabled = false;
+      install.disabled = false;
+    }
+  });
 });

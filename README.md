@@ -25,6 +25,8 @@
 
 ## Download
 
+For the opt-in Rust launcher experiment, see the [portable Windows preview](docs/portable-preview.md).
+
 For the easiest Windows install, visit the **[GitHub Releases page](https://github.com/LAP-Tutorials/flect/releases/latest)** and download the latest `flect-windows.zip` file.
 
 Extract the zip, open the folder, and double-click `run.bat`. The Windows release includes Flect and the bundled `scrcpy`/`adb` tools. You still need [Node.js 18+](https://nodejs.org/) installed.
@@ -50,7 +52,7 @@ https://github.com/user-attachments/assets/f3303a33-21b9-41c9-b441-f745132f3007
 - **Device discovery** — Auto-scan the network for wireless debugging endpoints + manual rescan
 - **Full mirroring controls** — Resolution, bitrate, FPS, stay awake, turn screen off, always on top, touch indicators, audio toggle
 - **Live settings** — Apply supported options while a session is already running
-- **Screen recording** — Save MP4s to `./recordings` with graceful stop so files stay playable
+- **Screen recording** — Save MP4s directly in Windows **Videos** in the installed app, or in `./recordings` in the portable bundle. Stop gracefully so files stay playable.
 - **Screen preview** — Capture a still snapshot in the phone mockup; auto-saved to `./screenshots`
 - **Device memory** — Remembers human-readable device names across reconnects
 - **Real-time dashboard** — Dark UI, toast notifications, and live logs over SSE
@@ -95,7 +97,7 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser.
 
 ### 1. Pair your phone (first time only)
 
-In Flect, click **Generate Pairing QR Code**. On your phone, open *Wireless debugging → Pair device with QR code* and scan it. Flect detects the phone and completes pairing automatically.
+In Flect, click **Generate Pairing QR Code**. On your phone, open *Wireless debugging → Pair device with QR code* and scan it. Flect pairs the phone, fills its IP address, and takes you straight to **Step 4: Connect and Mirror**.
 
 You can also use the pairing-code method:
 
@@ -113,9 +115,9 @@ QR pairing also relies on mDNS to find the phone after it scans the code. If the
 
 ### 2. Connect wirelessly
 
-1. On your phone's main **Wireless debugging** screen, note the IP and port (this port differs from the pairing port)
-2. Enter them in the **Connect** section
-3. Click **Connect**
+1. On your phone’s main **Wireless debugging** screen, look under **IP address & Port**. The number after the colon is the connection port, not the one from the pairing-code pop-up.
+2. In **Step 4: Connect and Mirror**, enter that port. If you paired using the QR code, Flect already filled in the IP.
+3. Click **Connect Wirelessly**. When the phone is online, **Start Mirroring** appears in the same section.
 
 ### 3. Start mirroring
 

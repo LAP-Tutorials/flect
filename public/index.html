@@ -44,6 +44,7 @@
       
       <!-- Top Action Bar -->
       <div class="top-actions">
+        <button type="button" id="flectCheckUpdate" class="btn btn-outline btn-sm" aria-controls="flectUpdatePanel" aria-expanded="false">Check for updates</button>
         <a href="https://github.com/Llewellyn500/flect" class="btn btn-outline btn-sm btn-github" target="_blank" rel="noopener noreferrer" title="View Flect on GitHub">
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path></svg>
           GitHub
@@ -52,12 +53,27 @@
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
           Restart ADB
         </button>
+        <button type="button" id="btnTurnOff" class="btn btn-danger btn-sm" hidden title="Stop Flect and its background processes">
+          <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg>
+          Turn off
+        </button>
         <button id="btnRefreshStatus" class="btn btn-outline btn-sm" title="Refresh connection statuses">
           <svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"></path></svg>
           Refresh
         </button>
       </div>
     </header>
+
+    <section class="flect-update-panel" id="flectUpdatePanel" aria-label="Flect updates" hidden>
+      <p id="flectUpdateStatus" role="status" aria-live="polite"></p>
+      <p id="flectUpdateDetails" hidden></p>
+      <button type="button" id="flectInstallUpdate" class="btn btn-primary btn-sm" aria-describedby="flectUpdateDetails" hidden>Download and install</button>
+      <a id="flectReleaseLink" class="btn btn-outline btn-sm" href="https://github.com/LAP-Tutorials/flect/releases" target="_blank" rel="noopener noreferrer" hidden>Open GitHub Releases</a>
+    </section>
+
+    <section class="flect-update-panel" id="flectTurnOffPanel" hidden>
+      <p role="status" aria-live="polite" id="flectTurnOffStatus" tabindex="-1"></p>
+    </section>
 
     <!-- Main Dashboard Grid -->
     <main class="dashboard-grid">
@@ -153,13 +169,14 @@
               <!-- QR Pairing Box -->
               <fieldset class="wizard-fieldset">
                 <legend>Pair with QR Code</legend>
-                <p class="fieldset-help">Generate a QR code, then on your phone tap <strong>Pair device with QR code</strong> and scan it. Flect will find and pair the phone automatically.</p>
+                <p class="fieldset-help">Generate a QR code, then on your phone tap <strong>Pair device with QR code</strong> and scan it. Flect will pair the phone, fill in its IP and take you to the connection step.</p>
                 <button id="btnQrPair" class="btn btn-secondary btn-block">Generate Pairing QR Code</button>
                 <div id="qrPairingPanel" class="qr-pairing-panel hidden" aria-live="polite">
                   <div class="qr-code-frame">
                     <img id="qrPairingImage" alt="One-time Android wireless debugging pairing QR code">
                   </div>
                   <p id="qrPairingStatus" class="qr-pairing-status">Waiting for the phone to scan...</p>
+                  <button type="button" id="btnQrContinue" class="btn btn-outline btn-sm hidden">Go to Step 4</button>
                   <button id="btnQrCancel" class="btn btn-outline btn-sm">Cancel QR Pairing</button>
                 </div>
               </fieldset>
@@ -190,21 +207,25 @@
               </fieldset>
 
               <!-- Connection Box -->
-              <fieldset class="wizard-fieldset margin-top-md">
-                <legend>Step 4: Establish Connection</legend>
-                <p class="fieldset-help">Look at the main Wireless Debugging screen for the active connection IP and port (the port will change after pairing).</p>
+              <fieldset id="step4Connect" class="wizard-fieldset margin-top-md">
+                <legend>Step 4: Connect and Mirror</legend>
+                <p class="fieldset-help" id="connectionHelp">After QR pairing, the IP is already filled in. Enter only the number after the colon under <strong>IP address &amp; Port</strong> on your phone’s main <strong>Wireless debugging</strong> screen. Don’t use the port from the pairing-code pop-up.</p>
                 <div class="form-row">
                   <div class="form-group flex-2">
                     <label for="connectIp">Connection IP Address</label>
                     <input type="text" id="connectIp" placeholder="e.g. 192.168.1.100" value="">
                   </div>
                   <div class="form-group flex-1">
-                    <label for="connectPort">Port</label>
-                    <input type="text" id="connectPort" placeholder="e.g. 42355" value="">
+                    <label for="connectPort">Connection Port</label>
+                    <input type="text" id="connectPort" inputmode="numeric" pattern="[0-9]*" maxlength="5" aria-describedby="connectionHelp" placeholder="e.g. 42355" value="">
                   </div>
                 </div>
                 <div class="form-row">
-                  <button id="btnConnectModern" class="btn btn-primary btn-block">Connect Wirelessly</button>
+                  <button type="button" id="btnConnectModern" class="btn btn-primary btn-block">Connect Wirelessly</button>
+                </div>
+                <p id="step4ConnectionStatus" class="fieldset-help margin-top-md" role="status"></p>
+                <div class="form-row">
+                  <button type="button" id="btnStep4Mirror" class="btn btn-primary btn-block hidden">Start Mirroring</button>
                 </div>
               </fieldset>
             </div>
@@ -449,7 +470,7 @@
                   <input type="checkbox" id="recordScreen">
                   <span class="slider round"></span>
                 </label>
-                <span class="toggle-label" title="Record session to MP4 file under recordings folder">Record Screen Session</span>
+                <span class="toggle-label" title="Save an MP4 to Windows Videos (installed) or the Flect recordings folder (portable)">Record Screen Session</span>
               </div>
             </div>
           </div>
