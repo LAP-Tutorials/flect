@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Mirror, control and record your Android screen on Windows with Flect, a local dashboard powered by scrcpy.">
+  <meta name="theme-color" content="#facc15">
+  <title>Flect — Android screen mirroring for Windows</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="release.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell mast">
+    <a class="brand" href="./">
+      <span class="brand-mark"><img src="assets/logo.png" width="36" height="36" alt=""></span>
+      <span>FLECT<small>WIRELESS SCRCPY CONTROLLER</small></span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#how">How it works</a><a href="about.html">About</a><a href="#download">Downloads</a>
+      <a class="nav-action" href="https://github.com/LAP-Tutorials/flect">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+
+  <main class="shell" id="main">
+    <section class="hero" aria-labelledby="title">
+      <div class="hero-copy">
+        <a class="release-label" href="#download"><span class="status-dot"></span> WINDOWS RELEASE <span data-version>v1.1.0</span></a>
+        <h1 id="title">Your Android.<br><span>On your desktop.</span></h1>
+        <p>Mirror, control and record your Android phone from Windows. Pair over Wi-Fi and manage everything through Flect’s local browser dashboard.</p>
+        <div class="hero-actions">
+          <a class="button primary" data-download href="https://github.com/LAP-Tutorials/flect/releases/download/v1.1.0/flect-v1.1.0-windows.zip">Download for Windows <span aria-hidden="true">↓</span></a>
+          <a class="text-link" href="#setup">Getting started <span aria-hidden="true">→</span></a>
+        </div>
+        <p class="requirements">Windows 10/11 · Android 11+ for wireless pairing · Node.js 18+</p>
+      </div>
+      <figure class="preview">
+        <div class="preview-bar"><span><i></i> FLECT DASHBOARD</span><span class="mono">LOCALHOST:3000</span></div>
+        <a class="preview-image" href="assets/dashboard.png" aria-label="View the full Flect dashboard screenshot">
+          <img src="assets/dashboard.png" alt="Flect dashboard showing device discovery, a connected Android phone, preview capture and scrcpy quality settings." width="1919" height="1032" fetchpriority="high">
+        </a>
+        <figcaption>Actual Flect dashboard <a href="assets/dashboard.png">View full screenshot ↗</a></figcaption>
+      </figure>
+    </section>
+
+    <section id="how" class="section" aria-labelledby="how-title">
+      <div class="section-heading"><h2 id="how-title">From phone to PC in three steps.</h2></div>
+      <div class="steps">
+        <article class="panel step">
+          <span class="step-number">1</span>
+          <div class="step-art pairing-art" aria-hidden="true"><span class="phone-shape"><span class="qr-shape"></span></span><span class="signal">)))</span></div>
+          <h3>Pair over Wi-Fi</h3><p>Enable wireless debugging on your Android phone and scan a one-time QR code or enter its pairing code.</p>
+        </article>
+        <article class="panel step">
+          <span class="step-number">2</span>
+          <div class="step-art connection-art" aria-hidden="true"><span class="device-block"><i></i> Android</span><span class="connector"></span><span class="device-block"><i></i> PC</span></div>
+          <h3>Connect your device</h3><p>Flect discovers compatible devices on your local network. Select your phone or connect using its IP and port.</p>
+        </article>
+        <article class="panel step">
+          <span class="step-number">3</span>
+          <div class="step-art mirror-art" aria-hidden="true"><span class="monitor-shape"><span class="mini-phone"><b>F</b></span></span><span class="play-shape">▶</span></div>
+          <h3>Start mirroring</h3><p>Choose your quality settings and launch scrcpy. Control your phone, record sessions or capture a still preview.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section features" aria-labelledby="features-title">
+      <div class="section-heading"><h2 id="features-title">Mirroring controls.</h2></div>
+      <div class="feature-grid">
+        <article><span class="feature-icon" aria-hidden="true">⌁</span><h3>Wireless discovery</h3><p>Find Android devices and pair with a QR code or six-digit code.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">≡</span><h3>Quality controls</h3><p>Configure resolution, bitrate, frame rate, audio and screen behavior.</p></article>
+        <article><span class="feature-icon recording-icon" aria-hidden="true">●</span><h3>Screen recording</h3><p>Save MP4 sessions directly to your computer for later use.</p></article>
+        <article><span class="feature-icon" aria-hidden="true">▣</span><h3>Quick previews</h3><p>Capture still screenshots of a connected device from the dashboard.</p></article>
+      </div>
+    </section>
+
+    <section class="section" id="download" aria-labelledby="download-title">
+      <div class="section-heading"><h2 id="download-title">Get Flect.</h2></div>
+      <div class="panel download-panel">
+        <div class="download-copy">
+          <div class="platform"><span class="windows-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> Windows 10/11</div>
+          <h3>Flect for Windows</h3>
+          <p class="mono release-details"><span data-version>v1.1.0</span> · <span data-size>11.6 MiB</span> · ZIP archive</p>
+          <p>The Windows package includes both scrcpy and ADB. Install Node.js, extract the ZIP, and run Flect in your browser.</p>
+          <a class="button primary" data-download href="https://github.com/LAP-Tutorials/flect/releases/download/v1.1.0/flect-v1.1.0-windows.zip">Download ZIP <span aria-hidden="true">↓</span></a>
+          <div class="download-links"><a data-notes href="https://github.com/LAP-Tutorials/flect/releases/tag/v1.1.0">Release notes ↗</a><a data-checksum href="https://github.com/LAP-Tutorials/flect/releases/download/v1.1.0/flect-v1.1.0-windows.zip.sha256">SHA-256 checksum ↓</a><a href="https://github.com/LAP-Tutorials/flect/releases">All versions ↗</a></div>
+        </div>
+        <div class="download-specs">
+          <h4>System requirements</h4>
+          <dl><div><dt>Computer</dt><dd>Windows 10/11 (x64); Windows 11 ARM64 via x64 emulation</dd></div><div><dt>Runtime</dt><dd><a href="https://nodejs.org/">Node.js 18 or newer ↗</a></dd></div><div><dt>Phone</dt><dd>Android 11+ for wireless debugging; older Android can start via USB</dd></div><div><dt>Network</dt><dd>PC and phone on the same local network</dd></div></dl>
+        </div>
+      </div>
+    </section>
+
+    <section id="setup" class="section" aria-labelledby="setup-title">
+      <div class="section-heading"><h2 id="setup-title">Setup &amp; help.</h2><a class="text-link" href="https://github.com/LAP-Tutorials/flect/issues">Get help on GitHub ↗</a></div>
+      <div class="panel guide">
+        <details open><summary>Installing Flect</summary><div><ol><li>Install <a href="https://nodejs.org/">Node.js 18 or newer</a> if you do not already have it.</li><li>Download the Windows ZIP and extract the entire archive.</li><li>Open the extracted folder and double-click <code>run.bat</code>. Flect installs missing dependencies and launches your browser.</li><li>If the browser does not open, visit <code>http://localhost:3000</code>.</li></ol></div></details>
+        <details><summary>Pairing Android over Wi-Fi</summary><div><p>On Android, open Settings → Developer options → Wireless debugging. In Flect, generate a pairing QR code and scan it using the phone’s “Pair device with QR code” option. Alternatively, enter the IP, pairing port and six-digit code shown in the pairing-code dialog. Keep the dialog open until pairing is complete.</p><p>For a manual connection, use the IP and port from the main Wireless debugging screen rather than the pairing dialog.</p></div></details>
+        <details><summary>When discovery or pairing fails</summary><div><p>Ensure the PC and phone can communicate on the same local network. A wired PC can work with a Wi-Fi phone. If a second router separates the devices, try connecting both to the main router or using access point mode. Discovery uses mDNS; if it cannot find the device, enter the connection details manually.</p><p>Generate fresh pairing details when you retry. See the <a href="https://github.com/LAP-Tutorials/flect#usage">complete usage guide</a> for more help.</p></div></details>
+        <details><summary>Verify a downloaded ZIP</summary><div><p>Download the matching SHA-256 checksum alongside your ZIP. In PowerShell, run <code>Get-FileHash -Algorithm SHA256</code> followed by the path to the ZIP. Compare the resulting hash with the checksum file before using the archive.</p></div></details>
+      </div>
+    </section>
+  </main>
+  <footer class="shell footer">
+    <a class="footer-brand" href="./"><img src="assets/logo.png" width="24" height="24" alt=""> FLECT</a>
+    <p>Made for Android and Windows. Powered by <a href="https://github.com/Genymobile/scrcpy">scrcpy</a>.</p>
+    <nav aria-label="Footer"><a href="about.html">About</a><a href="privacy.html">Privacy</a><a href="disclaimer.html">Disclaimer</a><a href="https://github.com/LAP-Tutorials/flect/issues">Support</a><a href="https://github.com/LAP-Tutorials/flect/blob/main/LICENSE">License</a></nav>
+  </footer>
+</body>
+</html>

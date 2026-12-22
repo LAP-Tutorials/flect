@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Learn how Flect discovers, pairs, mirrors and records Android devices using ADB and scrcpy.">
+  <meta name="theme-color" content="#facc15">
+  <title>How Flect works | Flect</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell mast">
+    <a class="brand" href="./"><span class="brand-mark"><img src="assets/logo.png" width="36" height="36" alt=""></span><span>FLECT<small>WIRELESS SCRCPY CONTROLLER</small></span></a>
+    <nav aria-label="Main navigation"><a href="./#how">How it works</a><a href="about.html" aria-current="page">About</a><a href="./#download">Downloads</a><a class="nav-action" href="https://github.com/LAP-Tutorials/flect">GitHub <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main class="shell info-main" id="main">
+    <section class="info-hero"><div><h1>How Flect<br><span>really works.</span></h1><p>A local dashboard that brings Android debugging, device management and scrcpy mirroring together on your Windows PC.</p></div>
+      <figure class="panel hero-diagram"><div class="step-art connection-art" aria-hidden="true"><span class="device-block"><i></i> Android</span><span class="connector"></span><span class="device-block"><i></i> Windows</span></div><p>Android → ADB + scrcpy → your PC</p></figure>
+    </section>
+    <div class="info-layout">
+      <nav class="panel info-toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#dashboard">The local dashboard</a></li><li><a href="#discovery">Discovery and pairing</a></li><li><a href="#mirroring">How mirroring works</a></li><li><a href="#recording">Recordings and previews</a></li><li><a href="#requirements">Compatibility and limits</a></li><li><a href="#source">Source and licensing</a></li></ul></nav>
+      <article class="info-body">
+        <section id="dashboard"><h2>The local dashboard</h2><p>Flect starts a Node.js server on your Windows computer. Its browser interface sends commands to that server, which launches and manages the included ADB and scrcpy tools. It can display connection status, scan for phones, control a mirroring session and show local activity logs.</p><p>You open the dashboard at <code>http://localhost:3000</code>. A separate public website provides the Windows download and documentation. The installed dashboard is designed for local use.</p><aside class="info-note"><strong>Keep the dashboard local</strong><p>ADB gives a trusted computer control over a paired Android device. Follow the project's <a href="https://github.com/LAP-Tutorials/flect/blob/main/SECURITY.md">security guidance</a> and avoid exposing the control server to the public internet.</p></aside></section>
+        <section id="discovery"><h2>Discovery and pairing</h2><p>Flect uses ADB’s mDNS discovery to look for Android wireless debugging endpoints on your local network. You can generate a one-time pairing QR code in the dashboard, then scan it from Android’s Wireless debugging settings. Android and Flect use those credentials to establish trust through ADB.</p><p>Alternatively, enter the pairing IP, port and six-digit code. Once authorized, connect using the separate address and port displayed on the main Wireless debugging screen. Flect remembers recently used devices and their friendly names to make reconnecting easier.</p></section>
+        <section id="mirroring"><h2>How mirroring works</h2><p>Flect launches scrcpy for the Android device you select. The phone sends its screen to scrcpy on the computer, which opens a desktop mirroring window and forwards supported keyboard and mouse interactions back to Android.</p><p>Before launching, configure the maximum resolution, bitrate, FPS, audio forwarding and screen behavior. Some settings can be adjusted during a session; changing others requires restarting mirroring.</p></section>
+        <section id="recording"><h2>Recordings and previews</h2><p>Turn on recording to save an MP4 in the Flect folder’s <code>recordings</code> directory. Stop mirroring from Flect so the recording can finish writing. You can also capture a still image of the phone, view it in the dashboard and save it in the <code>screenshots</code> directory.</p><p>These files are stored on your computer. The dashboard’s preview is a snapshot, while scrcpy’s desktop window provides live mirroring.</p></section>
+        <section id="requirements"><h2>Compatibility and limits</h2><p>Flect is built for Windows 10 and 11. The current package includes x64 scrcpy and ADB, with Windows 11 ARM64 compatibility through x64 emulation. Node.js 18 or newer is required. Android 11 and newer support wireless debugging; older Android versions can require a USB connection to enable wireless ADB.</p><p>Discovery relies on mDNS and may fail across isolated networks or subnets. Connection quality, supported mirroring options and performance depend on the phone, its Android version and the network. Some Android apps restrict screen capture.</p></section>
+        <section id="source"><h2>Source and licensing</h2><p>Flect's source is publicly available under its <a href="https://github.com/LAP-Tutorials/flect/blob/main/LICENSE">Non-Commercial License</a>. The included <a href="https://github.com/Genymobile/scrcpy">scrcpy</a> and Android platform tools have separate licenses.</p><p>Read the <a href="https://github.com/LAP-Tutorials/flect">source and documentation</a>, browse <a href="https://github.com/LAP-Tutorials/flect/releases">releases</a> or open an <a href="https://github.com/LAP-Tutorials/flect/issues">issue</a> if you run into a problem.</p></section>
+      </article>
+    </div>
+  </main>
+  <footer class="shell footer">
+    <a class="footer-brand" href="./"><img src="assets/logo.png" width="24" height="24" alt=""> FLECT</a>
+    <p>Made for Android and Windows. Powered by <a href="https://github.com/Genymobile/scrcpy">scrcpy</a>.</p>
+    <nav aria-label="Footer"><a href="about.html" aria-current="page">About</a><a href="privacy.html">Privacy</a><a href="disclaimer.html">Disclaimer</a><a href="https://github.com/LAP-Tutorials/flect/issues">Support</a><a href="https://github.com/LAP-Tutorials/flect/blob/main/LICENSE">License</a></nav>
+  </footer>
+</body>
+</html>

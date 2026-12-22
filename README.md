@@ -11,7 +11,7 @@
 [![Issues](https://img.shields.io/github/issues/Llewellyn500/flect?style=flat-square)](https://github.com/Llewellyn500/flect/issues)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square)](CONTRIBUTING.md)
 
-[Download](#download) · [Preview](#preview) · [Showcase](#showcase) · [Features](#features) · [Getting started](#getting-started) · [Usage](#usage) · [Scripts](#scripts) · [Contributing](#contributing)
+[Website](https://lap-tutorials.github.io/flect/) · [Download](#download) · [Preview](#preview) · [Showcase](#showcase) · [Features](#features) · [Getting started](#getting-started) · [Usage](#usage) · [Scripts](#scripts) · [Contributing](#contributing)
 
 </div>
 
@@ -25,7 +25,7 @@
 
 ## Download
 
-For the easiest Windows install, visit the **[GitHub Releases page](https://github.com/LAP-Tutorials/flect/releases/latest)** and download the latest `flect-windows.zip` file.
+For the easiest Windows install, visit the **[Flect download website](https://lap-tutorials.github.io/flect/)** and download the latest Windows ZIP.
 
 Extract the zip, open the folder, and double-click `run.bat`. The Windows release includes Flect and the bundled `scrcpy`/`adb` tools. You still need [Node.js 18+](https://nodejs.org/) installed.
 
@@ -76,7 +76,7 @@ Enable wireless debugging on your phone:
 
 **Option A - Windows release zip (recommended)**
 
-Download the latest `flect-windows.zip` from the **[GitHub Releases page](https://github.com/LAP-Tutorials/flect/releases/latest)**, extract it, then double-click `run.bat`. It installs dependencies if needed and starts the server.
+Download the latest Windows ZIP from the **[Flect download website](https://lap-tutorials.github.io/flect/)**, extract it, then double-click `run.bat`. It installs dependencies if needed and starts the server.
 
 **Option B — Git clone**
 

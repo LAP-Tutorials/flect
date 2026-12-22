@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Learn what device information and media Flect stores locally and how this website works.">
+  <meta name="theme-color" content="#facc15">
+  <title>Privacy | Flect</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell mast">
+    <a class="brand" href="./"><span class="brand-mark"><img src="assets/logo.png" width="36" height="36" alt=""></span><span>FLECT<small>WIRELESS SCRCPY CONTROLLER</small></span></a>
+    <nav aria-label="Main navigation"><a href="./#how">How it works</a><a href="about.html">About</a><a href="./#download">Downloads</a><a class="nav-action" href="https://github.com/LAP-Tutorials/flect">GitHub <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main class="shell info-main" id="main">
+    <section class="info-hero"><div><h1>Your data.<br><span>On your PC.</span></h1><p>How the Flect dashboard handles device information, recordings, previews and connections, and how this download website works.</p></div>
+      <figure class="panel hero-diagram"><div class="step-art mirror-art" aria-hidden="true"><span class="monitor-shape"><span class="mini-phone"><b>F</b></span></span></div><p>Local dashboard and media files</p></figure>
+    </section>
+    <div class="info-layout"><nav class="panel info-toc" aria-label="On this page"><strong>On this page</strong><ul><li><a href="#devices">Device information</a></li><li><a href="#media">Recordings and screenshots</a></li><li><a href="#network">Network activity</a></li><li><a href="#website">This website</a></li><li><a href="#remove">Managing your data</a></li><li><a href="#contact">Contact</a></li></ul></nav>
+      <article class="info-body">
+        <section id="devices"><h2>Device information</h2><p>Flect reads device details from ADB to show connected and discovered phones. These can include model names, identifiers, network addresses, connection state and ports. Friendly device names and identifiers are saved in <code>device-name-cache.json</code> in the Flect folder. The dashboard also saves recent connections in the browser’s local storage.</p><p>Pairing codes and QR credentials are used to establish ADB trust with the selected phone. Flect displays local operational logs in the browser. The dashboard does not require a Flect account.</p></section>
+        <section id="media"><h2>Recordings and screenshots</h2><p>When you enable recording or request a screen preview, Flect saves recordings and screenshots in its local <code>recordings</code> and <code>screenshots</code> folders. Mirroring or recording may include information visible on the phone and, when supported and enabled, forwarded audio.</p><p>Flect's mirroring workflow uses your device and computer through ADB and scrcpy. Media files created by Flect are written to the local filesystem.</p></section>
+        <section id="network"><h2>Network activity</h2><p>Flect uses your local network to discover and connect to Android devices. The launcher may contact npm to install dependencies, and Flect can download scrcpy from GitHub if its bundled binaries are missing. The dashboard retrieves its Outfit and JetBrains Mono fonts from Google Fonts.</p><aside class="info-note"><strong>Device access</strong><p>Use Flect on a trusted computer and network. The dashboard manages ADB, so keep it private and remove debugging authorizations on your phone when you no longer need them.</p></aside></section>
+        <section id="website"><h2>This download website</h2><p>This website is hosted on GitHub Pages. It requests the latest public release metadata from GitHub and loads typefaces from Google Fonts. Download and contribution links take you to GitHub or other linked services. These services receive normal request information and apply their own privacy policies. The website itself includes no analytics script, sign-in or advertising tracker.</p></section>
+        <section id="remove"><h2>Managing your data</h2><p>With Flect stopped, you can delete the local media folders and <code>device-name-cache.json</code> if you no longer need them. Clear the browser’s site data for <code>localhost:3000</code> to remove its saved recent devices. On Android, use Developer options and Wireless debugging settings to forget paired computers or revoke debugging authorizations.</p></section>
+        <section id="contact"><h2>Privacy and security questions</h2><p>For security-related issues, follow Flect’s <a href="https://github.com/LAP-Tutorials/flect/blob/main/SECURITY.md">security reporting instructions</a>. General questions and bug reports can be submitted through <a href="https://github.com/LAP-Tutorials/flect/issues">GitHub issues</a>. Avoid attaching screenshots, logs or identifying device details you would prefer to keep private.</p></section>
+      </article>
+    </div>
+  </main>
+  <footer class="shell footer">
+    <a class="footer-brand" href="./"><img src="assets/logo.png" width="24" height="24" alt=""> FLECT</a>
+    <p>Made for Android and Windows. Powered by <a href="https://github.com/Genymobile/scrcpy">scrcpy</a>.</p>
+    <nav aria-label="Footer"><a href="about.html">About</a><a href="privacy.html" aria-current="page">Privacy</a><a href="disclaimer.html">Disclaimer</a><a href="https://github.com/LAP-Tutorials/flect/issues">Support</a><a href="https://github.com/LAP-Tutorials/flect/blob/main/LICENSE">License</a></nav>
+  </footer>
+</body>
+</html>
